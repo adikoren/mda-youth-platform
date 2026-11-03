@@ -12,7 +12,7 @@ from app.registration.models import (  # noqa: F401
     Registration,
     RegistrationChoice,
 )
-from app.scheduling.models import AmbulanceSlot, Assignment, ScheduleVersion  # noqa: F401
+from app.scheduling.models import AmbulanceSlot, Assignment, ScheduleVersion, VolunteerParticipation  # noqa: F401
 from app.mentoring.models import (  # noqa: F401
     MentorAccessExtension,
     MentoringSummary,

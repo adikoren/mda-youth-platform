@@ -1,8 +1,9 @@
 import uuid
-from datetime import datetime, time
+from datetime import date, datetime, time
 
 from sqlalchemy import (
     CheckConstraint,
+    Date,
     Time,
     ForeignKey,
     ForeignKeyConstraint,
@@ -125,3 +126,29 @@ class BoardingEntry(Base):
     shift_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shifts.id"))
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     position: Mapped[int] = mapped_column(SmallInteger)
+
+
+PARTICIPATION_TYPES = ("seated", "boarding_only", "late_cancelled")
+
+
+class VolunteerParticipation(Base):
+    """Permanent participation history (agent plan D-85): one row per person per shift of a published date.
+    Rebuilt for a date at each publication from its latest published version; a post-publication cancellation
+    turns the row into late_cancelled. Dates and shift kinds only, no crew. Never deleted by retention (D-64),
+    so last-shift dates and first-shift alerts stay correct after old schedules are purged."""
+
+    __tablename__ = "volunteer_participation"
+    __table_args__ = (
+        UniqueConstraint("activity_day_id", "shift_id", "user_id"),
+        CheckConstraint(check_in("type", PARTICIPATION_TYPES), name="type"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    activity_day_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("activity_days.id"))
+    local_date: Mapped[date] = mapped_column(Date)
+    shift_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shifts.id"))
+    shift_kind: Mapped[str] = mapped_column(String(16))
+    type: Mapped[str] = mapped_column(String(16))
+    version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schedule_versions.id"))  # the version it came from
+    updated_at: Mapped[datetime] = tstz()

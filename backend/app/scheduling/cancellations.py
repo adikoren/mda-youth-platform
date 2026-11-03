@@ -24,6 +24,7 @@ from app.registration.service import shift_state
 from app.core.timeutil import local_weekday
 from app.scheduling.liveness import is_cancelled, live_assignment, live_boarding
 from app.scheduling.models import AmbulanceSlot, Assignment, AssignmentCancellation, BoardingEntry
+from app.scheduling.participation import record_cancellation
 from app.scheduling.service import current_draft, lock_day
 
 
@@ -69,6 +70,7 @@ def volunteer_cancel(db: Session, actor: Actor, shift: Shift, now: datetime) -> 
             db.add(AssignmentCancellation(version_id=version_id, shift_id=shift.id, user_id=actor.user_id,
                                           cancelled_at=now))
             db.flush()
+            record_cancellation(db, day, shift, version_id, actor.user_id, now)  # permanent history (D-85)
             managers = day_manager_ids(db, local_weekday(day.local_date))
             enqueue(db, event_type="volunteer_cancelled", recipients=managers,
                     dedup_prefix=f"vol_cancel:{version_id}:{shift.id}:{actor.user_id}",

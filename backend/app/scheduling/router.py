@@ -110,9 +110,24 @@ def person_profile(user_id: uuid.UUID, actor: Actor = Depends(get_active_actor),
         raise not_found("profile_not_found", "הפרופיל לא נמצא")
     p = people(db, {user_id})[user_id]
     wd = p.home_weekday
-    return {"id": str(user_id), "full_name": p.full_name, "level": p.level,
-            "home_weekday": wd, "home_weekday_name": WEEKDAY_NAMES_HE[wd] if wd is not None else None,
-            "phone": p.phone}
+    out = {"id": str(user_id), "full_name": p.full_name, "level": p.level,
+           "home_weekday": wd, "home_weekday_name": WEEKDAY_NAMES_HE[wd] if wd is not None else None,
+           "phone": p.phone}
+    if actor.is_admin or actor.is_youth_manager or actor.is_day_manager:
+        # Scheduling context for managers (agent plan R-8, R-9): neither counts as a shift.
+        from app.scheduling import participation
+
+        def dated(rows):
+            return [{"date": d.isoformat(), "shift": kind} for d, kind in rows.get(user_id, [])]
+
+        out["late_cancellations"] = dated(participation.late_cancellations(db, {user_id}, limit=10))
+        out["boarding_only"] = dated(participation.boarding_only(db, {user_id}, limit=10))
+        last = participation.last_shift_dates(db, {user_id}).get(user_id)
+        out["last_shift_date"] = last.isoformat() if last else None
+        if p.level == "trainee":
+            from app.mentoring.service import progress_for  # D-39: rides + corrections, permanent
+            out["progress"] = progress_for(db, [user_id])[user_id]
+    return out
 
 
 @router.get("/me/history")

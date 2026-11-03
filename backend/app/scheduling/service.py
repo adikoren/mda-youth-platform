@@ -613,6 +613,8 @@ def publish(db: Session, actor: Actor, day_id: uuid.UUID, draft_id: uuid.UUID, e
     day.latest_published_version_id = version.id
     day.row_version += 1
     db.flush()
+    from app.scheduling.participation import record_publication
+    record_publication(db, day, version.id, now)  # permanent history (D-85), survives retention
 
     sent = _publication_notifications(db, day, shifts, previous_id, version, now)
     _resolve_attentions_after_publish(db, shifts, version.id, now)

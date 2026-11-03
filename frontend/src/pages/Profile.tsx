@@ -1,6 +1,6 @@
 import { useParams } from "react-router-dom";
-import { api } from "../api";
-import { LEVEL } from "../he";
+import { api, type ShiftKind } from "../api";
+import { LEVEL, SHIFT, fmtDate } from "../he";
 import { LevelBadge, Loading, Shell, WhatsAppLink, useLoad } from "../ui";
 
 // Personal profile. The server decides who may see it (self, Admin, Youth Manager, or a Day Manager for people
@@ -12,6 +12,28 @@ interface Profile {
   home_weekday: number | null;
   home_weekday_name: string | null;
   phone: string | null;
+  // Managers only: published participation the volunteer cancelled, and boarding places without an ambulance.
+  late_cancellations?: DatedShift[];
+  boarding_only?: DatedShift[];
+  last_shift_date?: string | null;
+  progress?: { ride_count: number; last_ride_date: string | null };
+}
+
+interface DatedShift {
+  date: string;
+  shift: ShiftKind;
+}
+
+function DatedList({ title, items }: { title: string; items: DatedShift[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="stack">
+      <strong>{title}</strong>
+      {items.map((i) => (
+        <span key={`${i.date}-${i.shift}`} className="muted">{fmtDate(i.date)} · {SHIFT[i.shift]}</span>
+      ))}
+    </div>
+  );
 }
 
 export function ProfilePage() {
@@ -34,6 +56,19 @@ export function ProfilePage() {
             <WhatsAppLink phone={d.phone} name={d.full_name} />
           </div>
         )}
+        {d.last_shift_date !== undefined && (
+          <span className="muted">
+            {d.last_shift_date ? `משמרת אחרונה: ${fmtDate(d.last_shift_date)}` : "עדיין לא שובץ/ה במשמרת"}
+          </span>
+        )}
+        {d.progress && (
+          <span className="muted">
+            נסיעות: {d.progress.ride_count}
+            {d.progress.last_ride_date && ` · נסיעה אחרונה: ${fmtDate(d.progress.last_ride_date)}`}
+          </span>
+        )}
+        <DatedList title="ביטל/ה לאחר פרסום" items={d.late_cancellations ?? []} />
+        <DatedList title="בסדר עלייה ללא שיבוץ" items={d.boarding_only ?? []} />
       </section>
     </Shell>
   );

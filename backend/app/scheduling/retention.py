@@ -1,7 +1,8 @@
 """Schedule retention (decision 2026-10-16): a date's published schedule is kept for two months after its last
 shift ends, then its schedule rows are deleted. Deleted: slots, assignments, cancellations and availability
-attention rows of that date's versions. Kept: the date and its shifts, rides and ride assessments, mentoring
-summaries and their corrections, trainee progress, notifications and the audit log. The version header stays
+attention rows of that date's versions. Kept: the date and its shifts, the permanent participation history
+(volunteer_participation, D-85), rides and ride assessments, mentoring summaries and their corrections, trainee
+progress, notifications and the audit log. The version header stays
 (marked purged_at), so activity_days keeps its publication link."""
 import uuid
 from datetime import datetime, timedelta
