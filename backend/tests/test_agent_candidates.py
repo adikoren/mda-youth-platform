@@ -56,13 +56,16 @@ def shift_of(payload, kind):
 
 
 def publish_thu(world, crew=("thu_mentor", "thu_trainee"), boarding=()):
-    """Publish THU evening: crew in ambulance 1, boarding-only trainees on the boarding order."""
+    """Publish THU evening: crew in ambulance 1, boarding-only trainees on the boarding order. Seated trainees go on
+    the order first, since saving the order rebuilds trainee seats from it (D-88); the boarding-only trainees are
+    not THU candidates, so they stay without a seat."""
     c = mgr()
     ev = shift(board(c, world.day(THU)), "evening")
     for key in crew:
         assert assign(c, ev["slots"][0]["slot_key"], world.uid(key)).status_code == 201
     if boarding:
-        entries = [{"user_id": world.uid(k), "shift_id": ev["id"]} for k in boarding]
+        seated = [k for k in crew if world.users[k].email.startswith("thu.trainee")]
+        entries = [{"user_id": world.uid(k), "shift_id": ev["id"]} for k in (*seated, *boarding)]
         assert c.put(f"/api/manage/days/{world.day(THU)}/boarding", {"entries": entries}).status_code == 200
     assert publish(c, world.day(THU)).status_code == 200
     return ev

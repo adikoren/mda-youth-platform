@@ -252,7 +252,17 @@ def _ensure_in_pool(db: Session, actor: Actor, day: ActivityDay, shift: Shift, u
 
 def assign(db: Session, actor: Actor, slot_key: uuid.UUID, user_id: uuid.UUID, now: datetime) -> Assignment:
     day, draft = _begin_edit(db, actor, _slot_day_id(db, slot_key), now)
-    slot = _draft_slot(db, draft, slot_key)
+    a = _assign_locked(db, actor, day, draft, _draft_slot(db, draft, slot_key), user_id, now)
+    record(db, actor_id=actor.user_id, action="draft_assign", object_type="schedule_version", object_id=draft.id,
+           now=now, meta={"user": str(user_id), "slot_key": str(slot_key)})
+    db.commit()
+    return a
+
+
+def _assign_locked(db: Session, actor: Actor, day: ActivityDay, draft: ScheduleVersion, slot: AmbulanceSlot,
+                   user_id: uuid.UUID, now: datetime) -> Assignment:
+    """Every assignment rule, without committing. Caller holds the day lock (and commits once, e.g. an applied
+    proposal: all or nothing)."""
     if slot.status != "active":
         raise conflict("slot_cancelled", "האמבולנס מבוטל בטיוטה")
     shift = _shift(db, slot.shift_id)
@@ -272,9 +282,6 @@ def assign(db: Session, actor: Actor, slot_key: uuid.UUID, user_id: uuid.UUID, n
     except IntegrityError:
         db.rollback()
         raise conflict("already_in_shift", "המתנדב כבר משובץ במשמרת זו")
-    record(db, actor_id=actor.user_id, action="draft_assign", object_type="schedule_version", object_id=draft.id,
-           now=now, meta={"user": str(user_id), "slot_key": str(slot_key)})
-    db.commit()
     return a
 
 
@@ -549,8 +556,69 @@ def set_boarding(db: Session, actor: Actor, day_id: uuid.UUID, entries: list[tup
                  now: datetime) -> None:
     """Replaces the date's boarding order (סדר עלייה) in the working copy. entries are (user_id, shift_id) in
     boarding order. Only trainees, only evening or reinforcement shifts of this date, no duplicates. Being on
-    the list is scheduled participation; it does not assign an ambulance."""
+    the list is scheduled participation. Trainee seats are then rebuilt from the order (D-88)."""
     day, draft = _begin_edit(db, actor, day_id, now)
+    _set_boarding_locked(db, day, draft, entries)
+    _seat_trainees_from_boarding(db, actor, day, draft, now)
+    record(db, actor_id=actor.user_id, action="draft_boarding", object_type="schedule_version", object_id=draft.id,
+           now=now, meta={"count": len(entries)})
+    db.commit()
+
+
+def _seat_trainees_from_boarding(db: Session, actor: Actor, day: ActivityDay, draft: ScheduleVersion,
+                                 now: datetime) -> int:
+    """D-88: the boarding order decides trainee seats. Every trainee seat in the evening and reinforcement shifts is
+    rebuilt from the order, top first: regular evening ambulances (by number), then ambulances with an operating
+    volunteer (by start time), then reinforcement ambulances (D-70 boarding priority). A trainee takes the first
+    active ambulance with a free place in a shift whose pool they are in; mentors and youth volunteers keep their
+    seats and their places count against capacity. Trainees left without a seat stay on the order (seated trainees
+    stay on it too), and each entry's shift follows the seat they got. Every seat goes through _assign_locked, so
+    all assignment rules run. Caller holds the day lock and commits. Returns the number of trainees seated."""
+    shifts = {s.kind: s for s in day_shifts(db, day.id)}
+    kinds = [k for k in ("evening", "reinforcement") if k in shifts]
+    shift_ids = [shifts[k].id for k in kinds]
+    if not shift_ids:
+        return 0
+    trainees = set(db.scalars(select(Assignment.user_id).where(
+        Assignment.version_id == draft.id, Assignment.shift_id.in_(shift_ids))))
+    trainees = {u for u in trainees if current_level(db, u) == "trainee"}
+    if trainees:
+        db.execute(delete(Assignment).where(Assignment.version_id == draft.id, Assignment.shift_id.in_(shift_ids),
+                                            Assignment.user_id.in_(trainees)))
+        db.flush()
+    slots = list(db.scalars(select(AmbulanceSlot).where(AmbulanceSlot.version_id == draft.id,
+                                                        AmbulanceSlot.shift_id.in_(shift_ids),
+                                                        AmbulanceSlot.status == "active")))
+    evening = shifts.get("evening")
+
+    def priority(sl: AmbulanceSlot) -> tuple:
+        if evening is not None and sl.shift_id == evening.id:
+            return (0, sl.ordinal, time.min) if sl.operator_user_id is None else (1, 0, sl.operator_start or time.min)
+        return (2, sl.ordinal, time.min)
+
+    slots.sort(key=lambda sl: (priority(sl), sl.ordinal))
+    used = dict(db.execute(select(Assignment.slot_id, func.count()).where(Assignment.version_id == draft.id)
+                           .group_by(Assignment.slot_id)).all())
+    free = {sl.id: sl.capacity - used.get(sl.id, 0) for sl in slots}
+    pools = shift_pools(db, day, list(shifts.values()))
+    seated = 0
+    entries = list(db.scalars(select(BoardingEntry).where(BoardingEntry.version_id == draft.id)
+                              .order_by(BoardingEntry.position)))
+    for entry in entries:
+        slot = next((sl for sl in slots if free[sl.id] > 0 and entry.user_id in pools[sl.shift_id]), None)
+        if slot is None:
+            continue
+        _assign_locked(db, actor, day, draft, slot, entry.user_id, now)
+        free[slot.id] -= 1
+        entry.shift_id = slot.shift_id
+        seated += 1
+    db.flush()
+    return seated
+
+
+def _set_boarding_locked(db: Session, day: ActivityDay, draft: ScheduleVersion,
+                         entries: list[tuple[uuid.UUID, uuid.UUID]]) -> None:
+    """Every boarding-order rule, without committing. Caller holds the day lock."""
     shifts = {s.id: s for s in day_shifts(db, day.id)}
     seen: set[uuid.UUID] = set()
     for user_id, shift_id in entries:
@@ -565,9 +633,6 @@ def set_boarding(db: Session, actor: Actor, day_id: uuid.UUID, entries: list[tup
     db.flush()
     for position, (user_id, shift_id) in enumerate(entries, start=1):
         db.add(BoardingEntry(version_id=draft.id, shift_id=shift_id, user_id=user_id, position=position))
-    record(db, actor_id=actor.user_id, action="draft_boarding", object_type="schedule_version", object_id=draft.id,
-           now=now, meta={"count": len(entries)})
-    db.commit()
 
 
 def publish(db: Session, actor: Actor, day_id: uuid.UUID, draft_id: uuid.UUID, expected_edit_count: int,
