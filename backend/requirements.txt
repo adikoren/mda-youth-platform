@@ -12,3 +12,5 @@ pywebpush==2.4.0
 google-auth==2.41.1
 requests==2.32.3
 httpx==0.28.1
+anthropic==2.4.0
+langgraph==1.2.19

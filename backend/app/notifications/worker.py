@@ -19,6 +19,7 @@ from app.core.db import session_factory
 from app.core.timeutil import SATURDAY, local_dt, local_midnight_after, local_today, local_weekday
 from app.days.models import ActivityDay
 from app.scheduling.retention import purge_expired
+from app.agent.proposals import run_next_queued
 from app.notifications.models import OutboxMessage
 from app.notifications.outbox import day_manager_ids, enqueue
 from app.registration.models import Invitation
@@ -177,7 +178,10 @@ def run_once(now: datetime | None = None) -> dict:
         stats = deliver_batch(db, now)
     with session_factory()() as db:
         purged = purge_expired(db, now)  # schedule retention: two months after a date's last shift
-    return {"reminders_created": created, "schedule_versions_purged": purged["versions"], **stats}
+    with session_factory()() as db:
+        proposal = run_next_queued(db, now)  # scheduling-proposal agent: at most one model run per pass
+    return {"reminders_created": created, "schedule_versions_purged": purged["versions"],
+            "proposal_built": str(proposal) if proposal else None, **stats}
 
 
 def main() -> None:

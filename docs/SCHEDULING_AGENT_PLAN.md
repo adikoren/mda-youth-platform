@@ -25,7 +25,8 @@ Read first: `DESIGN_REVIEW.md` (repo root: §1, §2, §4, §5, line 63) and `doc
 | R-13 | **No names to the LLM**: short ids only; the server adds names back for the UI. Only note text and manager instructions leave the system. |
 | R-14 | `validate_proposal` **reuses existing checks** (`_check_trainee_conflict`, pools, slot status) rather than reimplementing them. The reinforcement + evening hard block still holds (enforced in code today). |
 | R-16 | **Permanent participation history** (Adi, after Step 1 review): `volunteer_participation`, written at publication and cancellation, never purged by retention. Last-shift dates and `first_shift` stay exact; ride count and last ride date come from the permanent progress data (D-39). See D-85. |
-| R-15 | Step 7 is reduced for now: feedback rows and match %. Similar-past-decision retrieval, monthly factor mining and LangGraph are postponed until real feedback exists. |
+| R-17 | **Manual trigger plus an out-of-date warning** (Adi, 2026-11-04). A proposal is built only when the manager clicks "הצעה לסידור" (or "הצע מחליף/ה" next to a withdrawal alert); nothing runs automatically, e.g. not at registration close. If the date's candidates change after a proposal was built (someone registers, withdraws, or a guest is invited or added by the manager), the proposal shows "הרשימה השתנתה מאז שההצעה נבנתה" with a "בנה מחדש" button. |
+| R-15 | Step 7 is reduced for now: feedback rows and match %. Similar-past-decision retrieval and monthly factor mining are postponed until real feedback exists. LangGraph was adopted as the engine instead (D-89). |
 
 ## Invariants (unchanged)
 
@@ -125,11 +126,11 @@ The manager-facing person profile shows post-publication cancellations and board
 | Trainee in both reinforcement and evening on the same date | Hard (reuse `_check_trainee_conflict` logic) |
 | Unknown id, unknown or cancelled ambulance key | Hard |
 | Person not in that shift's candidate pool | Hard (only the manager adds non-registrants) |
-| Seat order not mentor → youth → trainee (D-70) | Hard |
-| Trainee both seated and on the boarding order of the same shift | Hard |
-| Boarding order is not a permutation of the unseated trainees | Hard |
 | Over capacity | Soft warning (standard Hebrew text, `capacity_warning`) |
 | Trainee without a mentor in their ambulance | Soft warning |
+| Seated evening/reinforcement trainee missing from the boarding order | Soft warning |
+
+Revised while building (D-86): a seated trainee may also be on the boarding order (D-70 orders trainees, seated or not), and seat order inside an ambulance is not checked because the board always displays mentor → youth → trainee.
 
 A hard failure sends the error list back to Step 4, at most 3 tries, then status `failed` with the errors.
 
@@ -157,6 +158,7 @@ Tests: one per hard rule, a soft warning that doesn't block, the retry limit (fa
 - `POST /api/manager/days/{id}/proposals` → stores `queued`; the worker runs Steps 1–5. Same scope as editing the draft.
 - `GET` a proposal: that date's managers and admins only; youth managers 404.
 - `POST .../apply`: one transaction under the day lock through non-committing draft services (R-11). If the draft's `edit_count` changed since the proposal started, require an explicit "replace current draft edits?" confirmation. Marks `applied`. Never publishes.
+- **Out-of-date check (R-17):** at build time store a fingerprint of the candidate pools (per shift: user ids and their source); `GET` a proposal compares it with the current pools and returns `stale: true` when they differ. Apply still re-checks people on its own (`candidate_left`).
 - UI (Hebrew, RTL, 360px): "הצעה לסידור" button on the board with the optional "יש נסיבות מיוחדות הפעם?" box; the proposal is shown like the board with reasons, alerts ("משמרת ראשונה"), soft warnings and uncertainty; apply or discard; optional "לא מסכים/ה אבל השארתי" per decision.
 - `audit_events`: minimized metadata only (no note or prompt text).
 
@@ -183,7 +185,7 @@ On publication of a date with an `applied` proposal, store `proposal_feedback`: 
 
 Eval script runs stored cases (Adi's seed cases + feedback rows) and reports match %; a lower-scoring prompt version is not activated.
 
-Postponed: similar-past-decision retrieval, monthly factor mining with `agent_factors` review, LangGraph comparison.
+Postponed: similar-past-decision retrieval, monthly factor mining with `agent_factors` review. (LangGraph is now the engine, D-89.)
 
 ---
 

@@ -58,6 +58,13 @@ class Settings(BaseSettings):
     public_base_url: str = ""  # the trusted address of the app, e.g. http://localhost:5173 or https://host
     reset_token_minutes: int = 60
 
+    # Scheduling-proposal agent (docs/SCHEDULING_AGENT_PLAN.md). "off" builds nothing: queued proposals fail with
+    # "agent_off". "claude" calls the Anthropic API; the key comes from ANTHROPIC_API_KEY (never in Git). Synthetic
+    # data only until Adi decides on real data (plan, open question 4).
+    agent_mode: str = "off"
+    agent_model: str = "claude-opus-5-5"
+    agent_effort: str = "high"
+
     # Google sign-in (OpenID Connect). Enabled only when both values are set.
     google_client_id: str = ""
     google_client_secret: str = ""

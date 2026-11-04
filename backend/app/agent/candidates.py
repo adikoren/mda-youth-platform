@@ -16,6 +16,7 @@ from app.access.context import Actor
 from app.access.policies import manages_day
 from app.accounts.models import User
 from app.core.errors import forbidden, not_found
+from app.days.models import ActivityDay
 from app.mentoring.service import progress_for
 from app.scheduling import participation
 from app.scheduling.models import AmbulanceSlot
@@ -32,10 +33,15 @@ class DayCandidates:
     slots: dict[str, uuid.UUID]   # short ambulance key (a1, a2) -> slot_key, server-side only
 
 
-def get_day_candidates(db: Session, actor: Actor, day_id: uuid.UUID, now: datetime) -> DayCandidates:
-    day = get_day(db, day_id)
+def require_agent_access(actor: Actor, day: ActivityDay) -> None:
+    """Agent data and actions: the date's managers and admins. Other managers 403, anyone else 404 (D-85)."""
     if not manages_day(actor, day):
         raise forbidden() if actor.is_youth_manager or actor.is_day_manager else not_found()
+
+
+def get_day_candidates(db: Session, actor: Actor, day_id: uuid.UUID, now: datetime) -> DayCandidates:
+    day = get_day(db, day_id)
+    require_agent_access(actor, day)
     shifts = day_shifts(db, day.id)
     pools = shift_pools(db, day, shifts)
     # Ambulances as the manager sees them on the board: the working draft, else the live publication.

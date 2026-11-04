@@ -28,7 +28,8 @@ from app.days.models import ActivityDay, Shift
 from app.mentoring.models import MentoringSummary, Ride
 from app.notifications.models import OutboxMessage, PushSubscription
 from app.registration.models import Registration, RegistrationChoice
-from app.scheduling.models import ScheduleVersion
+from app.agent.models import ScheduleProposal
+from app.scheduling.models import ScheduleVersion, VolunteerParticipation
 
 DEMO_DOMAIN = "example.test"
 VOLUNTEER_COUNT = 240
@@ -249,6 +250,10 @@ def clean(db: Session, path: Path = DEFAULT_MANIFEST) -> dict:
     if day_ids:
         shift_ids = select(Shift.id).where(Shift.activity_day_id.in_(day_ids))
         run("audit_events_days", delete(AuditEvent).where(AuditEvent.object_id.in_([str(x) for x in day_ids])))
+        # Rows that point at the dates' schedule versions go first (D-85).
+        run("volunteer_participation", delete(VolunteerParticipation).where(
+            VolunteerParticipation.activity_day_id.in_(day_ids)))
+        run("schedule_proposals", delete(ScheduleProposal).where(ScheduleProposal.activity_day_id.in_(day_ids)))
         run("schedule_versions", delete(ScheduleVersion).where(ScheduleVersion.activity_day_id.in_(day_ids)))
         run("shifts", delete(Shift).where(Shift.id.in_(shift_ids)))
         run("activity_days", delete(ActivityDay).where(ActivityDay.id.in_(day_ids)))
@@ -260,6 +265,8 @@ def clean(db: Session, path: Path = DEFAULT_MANIFEST) -> dict:
         run("volunteer_level_history", delete(VolunteerLevel).where(VolunteerLevel.user_id.in_(user_ids)))
         run("authority_roles", delete(AuthorityRole).where(AuthorityRole.user_id.in_(user_ids)))
         run("day_memberships", delete(DayMembership).where(DayMembership.user_id.in_(user_ids)))
+        run("volunteer_participation_users", delete(VolunteerParticipation).where(
+            VolunteerParticipation.user_id.in_(user_ids)))
         run("audit_events_users", delete(AuditEvent).where(
             AuditEvent.actor_user_id.in_(user_ids) | AuditEvent.object_id.in_(ids)))
         run("users", delete(User).where(User.id.in_(user_ids)))
