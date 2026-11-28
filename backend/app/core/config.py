@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,7 +34,8 @@ class Settings(BaseSettings):
     # Notification channel. "none" = no phone provider connected; messages are marked
     # "simulated" and only shown in-app. Never reported as delivered.
     push_channel: str = "none"
-    worker_poll_seconds: int = 30
+    # Delay between worker passes. Bounded so dates open within about a minute of their configured time (D-85).
+    worker_poll_seconds: int = Field(default=30, ge=5, le=60)
 
     # Web Push (VAPID). The private key lives outside Git and outside temporary folders; only the public key
     # is exposed to the browser. Empty = Web Push not configured (the test action then says so).
