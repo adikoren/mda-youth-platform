@@ -250,7 +250,10 @@ Scope: the feature branch `feature/password-reset-resend` only. It removes every
    scripts/e2e-stack.sh down
    ```
 
-4. **Choose the merge target.** `develop` has the Resend code base. `main` has a different password-reset line (Brevo, merged through PR #5, commit `6ccdddc`). Merging the branch into `main` would conflict in `mailer.py`, `config.py`, the password-reset tests and `AUTH_SETUP.md`. The resolution keeps the Resend version and drops Brevo. Owner decision needed before the merge.
+4. **Merge path (owner approves each step).** Workflow: `feature/password-reset-resend` → `develop` → `main`. Never skip `develop`.
+   - Step 1, feature → `develop`: the trial merge is clean.
+   - Step 2, `develop` → `main`: six files conflict, because `main` carries the Brevo password-reset commit `6ccdddc` (PR #5). Resolve each conflict by taking the `develop` side: `backend/app/accounts/mailer.py`, `backend/app/core/config.py`, `backend/requirements.txt`, `backend/tests/test_password_reset_google.py`, `docs/AUTH_SETUP.md`, `docs/DECISIONS.md`. The result has no Brevo code or env vars, and `main` gets `httpx` and `google-auth` back in its dependencies (`main` currently lacks `httpx` in `requirements.txt`).
+   - Before merging step 2, check: `git grep -i brevo` must show only the historical D-84 line in `docs/DECISIONS.md`.
 
 ### 8.2 Production environment (`/etc/mda/env`)
 
