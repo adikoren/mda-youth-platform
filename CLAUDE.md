@@ -39,3 +39,25 @@ Before implementing a feature, identify its entities, access policy, transaction
 ## Suggested first message to Claude Code
 
 Read CLAUDE.md and all referenced Markdown files. We are starting with architecture and system design. Summarize confirmed requirements versus proposals, flag contradictions and blockers, and propose the entity model, authorization approach and first end-to-end development slice. Explain the main tradeoffs before implementing the application.
+
+## Git workflow (permanent rules)
+
+Verified on 2026-12-03 from the remote and the deploy records. GitHub: `adikoren/mda-youth-platform`, default branch `main`.
+
+- **Integration branch:** `develop`. It holds the work that production runs, and it is the base for every task branch.
+- **Stable branch:** `main`. The App Platform spec in `.do/app.yaml` targets it, but that spec is not deployed. `main` does not contain the Mailjet email sender that production uses, so it is behind `develop`. Do not merge `develop` into `main` unless Adi asks.
+- **Production:** the DigitalOcean Droplet, deployed by hand with `deploy/droplet/deploy-auto-open.sh` (see `docs/DEPLOYMENT.md`). The Droplet is not a git checkout and is not connected to GitHub, so the release branch named in the deploy record is what defines production code.
+
+Permanent rules:
+
+1. Every new feature, bug fix, or independent maintenance task uses its own dedicated branch named `feature/<name>`, `fix/<name>`, `chore/<name>`, or `release/<name>`.
+2. Before editing, run `git status` and `git branch --show-current`, and check `git worktree list`. Switch to or create the task branch only when the working tree has no unrelated uncommitted changes.
+3. Never implement changes directly on `main` or `develop`.
+4. Create task branches from `origin/develop` after `git fetch origin`, and update local `develop` only with fast-forward merges.
+5. Do not reuse a branch for an unrelated task, and do not mix unrelated tasks in one branch.
+6. Concurrent sessions use separate branches and separate worktrees, for example `git worktree add ../mda-handoff-<name> -b chore/<name> origin/develop`.
+7. Make focused commits with clear messages. Run the relevant checks (`cd backend && pytest` against a `_test` database, and `cd frontend && npm test` when the frontend changes) and review `git diff origin/develop...HEAD` before pushing.
+8. Merge through pull requests into `develop`. Deployment is a separate action governed by the deployment policy in `docs/DEPLOYMENT.md`. A task never deploys, SSHes to the Droplet, or changes production.
+9. Never discard, overwrite, or stash another session's changes without coordination. Do not use bare `git stash` in this repository, because the stash list is shared by all worktrees.
+
+Do not delete a release branch that production was deployed from until its code is merged into `develop`.
