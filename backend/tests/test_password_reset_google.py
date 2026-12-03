@@ -520,3 +520,129 @@ def test_mailjet_outage_answers_neutrally_and_leaves_no_usable_link(world, clock
     r = forgot("thu.youth@x.test")
     assert r.status_code == 200 and r.json() == {"message": reset.NEUTRAL_MESSAGE}
     assert db.query(PasswordReset).count() == 0
+
+
+# ---------- Resend (live route): queued is not delivered; refusals and outages stay safe ----------
+
+RESEND_KEY = "re_not_a_real_resend_key"
+RESEND_FROM = "notifications@youthrishon.com"
+
+
+@pytest.fixture
+def resend_on(monkeypatch):
+    from app.accounts import mailer
+    s = get_settings()
+    monkeypatch.setattr(s, "email_mode", "resend")
+    monkeypatch.setattr(s, "resend_api_key", RESEND_KEY)
+    monkeypatch.setattr(s, "email_from_address", RESEND_FROM)
+    return mailer
+
+
+def fake_resend(monkeypatch, mailer, status=200, body=None):
+    seen = []
+    if body is None:
+        body = {"id": "49a3999c-0ce1-4ea6-ab68-afcd6dc2e694"}
+
+    class Resp:
+        status_code = status
+
+        def json(self):
+            if isinstance(body, Exception):
+                raise body
+            return body
+
+    def post(url, **kw):
+        seen.append((url, kw))
+        return Resp()
+
+    monkeypatch.setattr(mailer.httpx, "post", post)
+    return seen
+
+
+def test_resend_queued_is_reported_as_accepted_not_delivered(world, clock, resend_on, monkeypatch):
+    seen = fake_resend(monkeypatch, resend_on)
+    result = resend_on.send(to="thu.youth@x.test", subject="איפוס סיסמה", text="קישור", html="<p>קישור</p>")
+    assert result.mode == "resend" and result.status == "accepted"  # queued by Resend, not delivered
+    url, kw = seen[0]
+    assert url == resend_on.RESEND_URL
+    assert kw["headers"] == {"Authorization": f"Bearer {RESEND_KEY}"}
+    payload = kw["json"]
+    assert payload["from"] == f"נוער מדא <{RESEND_FROM}>"
+    assert payload["to"] == ["thu.youth@x.test"]
+    assert payload["subject"] == "איפוס סיסמה"
+    assert payload["text"] == "קישור" and payload["html"] == "<p>קישור</p>"
+
+
+def test_resend_refusal_is_safe_and_does_not_leak_the_key(world, clock, resend_on, monkeypatch):
+    fake_resend(monkeypatch, resend_on, status=401, body={"name": "validation_error", "message": "bad key"})
+    with pytest.raises(resend_on.MailNotConfigured) as exc:
+        resend_on.send(to="a@x.test", subject="s", text="t", html="h")
+    assert "HTTP 401" in str(exc.value)
+    assert RESEND_KEY not in str(exc.value)
+
+
+@pytest.mark.parametrize("body", [{}, {"id": ""}, {"id": None}, {"id": 7}, {"message": "queued"}, ValueError("not json")])
+def test_resend_200_without_a_message_id_is_a_refusal(world, clock, resend_on, monkeypatch, body):
+    fake_resend(monkeypatch, resend_on, status=200, body=body)
+    with pytest.raises(resend_on.MailNotConfigured):
+        resend_on.send(to="a@x.test", subject="s", text="t", html="h")
+
+
+def test_resend_missing_key_is_refused_before_any_call(world, clock, resend_on, monkeypatch):
+    seen = fake_resend(monkeypatch, resend_on)
+    monkeypatch.setattr(get_settings(), "resend_api_key", "")
+    with pytest.raises(resend_on.MailNotConfigured):
+        resend_on.send(to="a@x.test", subject="s", text="t", html="h")
+    assert seen == []
+
+
+def test_resend_missing_sender_address_is_refused_before_any_call(world, clock, resend_on, monkeypatch):
+    seen = fake_resend(monkeypatch, resend_on)
+    monkeypatch.setattr(get_settings(), "email_from_address", "")
+    with pytest.raises(resend_on.MailNotConfigured):
+        resend_on.send(to="a@x.test", subject="s", text="t", html="h")
+    assert seen == []
+
+
+def test_resend_reset_flow_sends_one_message_with_the_link_to_the_registered_address(world, clock, resend_on,
+                                                                                    monkeypatch, db):
+    clock.set(at("2026-10-12", "21:00"))
+    seen = fake_resend(monkeypatch, resend_on)
+    assert forgot("thu.youth@x.test").json() == {"message": reset.NEUTRAL_MESSAGE}
+    assert len(seen) == 1
+    payload = seen[0][1]["json"]
+    assert payload["to"] == ["thu.youth@x.test"]
+    assert "/reset?token=" in payload["text"] and "/reset?token=" in payload["html"]
+    assert db.query(PasswordReset).count() == 1
+
+
+def test_resend_unknown_address_sends_nothing_and_answers_the_same(world, clock, resend_on, monkeypatch, db):
+    clock.set(at("2026-10-12", "21:00"))
+    seen = fake_resend(monkeypatch, resend_on)
+    assert forgot("nobody@x.test").json() == {"message": reset.NEUTRAL_MESSAGE}
+    assert seen == []
+    assert db.query(PasswordReset).count() == 0
+
+
+def test_resend_outage_answers_neutrally_and_leaves_no_usable_link(world, clock, resend_on, monkeypatch, db):
+    import httpx
+    clock.set(at("2026-10-12", "21:00"))
+
+    def down(url, **kw):
+        raise httpx.ConnectError("unreachable")
+    monkeypatch.setattr(resend_on.httpx, "post", down)
+    r = forgot("thu.youth@x.test")
+    assert r.status_code == 200 and r.json() == {"message": reset.NEUTRAL_MESSAGE}
+    assert db.query(PasswordReset).count() == 0
+
+
+def test_resend_key_never_reaches_the_url_or_the_logs(world, clock, resend_on, monkeypatch, caplog):
+    import logging
+    clock.set(at("2026-10-12", "21:00"))
+    seen = fake_resend(monkeypatch, resend_on, status=500, body={"message": "server"})
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(resend_on.MailNotConfigured):
+            resend_on.send(to="a@x.test", subject="s", text="t", html="h")
+    url, kw = seen[0]
+    assert RESEND_KEY not in url
+    assert RESEND_KEY not in caplog.text

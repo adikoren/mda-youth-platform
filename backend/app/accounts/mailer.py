@@ -1,15 +1,17 @@
-"""Outgoing email for password reset. Three modes (MDA_EMAIL_MODE):
+"""Outgoing email for password reset. Modes (MDA_EMAIL_MODE):
 
+- resend:  live route. Sends through Resend's HTTPS API with an API key (MDA_RESEND_API_KEY) from the verified domain.
+           Resend answers with a message id when it queues the message; that is not proof of delivery, so the result
+           is reported as accepted, never as delivered.
 - gmail:   sends through the Gmail API over HTTPS, as the dedicated Gmail account, with OAuth (gmail.send scope)
            and a refresh token. Gmail answers "accepted" (queued); that is not proof of delivery, so the result is
            reported as accepted, never as delivered.
-- mailjet: sends through Mailjet's HTTPS API (send API v3.1) with an API key and secret. Mailjet answers "success"
-           when it accepts the message; that is not proof of delivery, so the result is reported as accepted.
+- mailjet: dormant. The account is closed; kept only so the code path is not lost. Not a live option.
 - capture: writes each message to MDA_EMAIL_CAPTURE_DIR as a JSON file. Local development only.
 - off:     sends nothing. Callers keep answering neutrally, and the failure is logged without any secret.
 
-Secrets (MDA_GMAIL_CLIENT_SECRET, MDA_GMAIL_REFRESH_TOKEN, the short-lived access token) are read from settings or
-memory only and are never logged or returned.
+Secrets (MDA_RESEND_API_KEY, MDA_GMAIL_CLIENT_SECRET, MDA_GMAIL_REFRESH_TOKEN, the short-lived access token) are read
+from settings or memory only and are never logged or returned.
 """
 import base64
 import json
@@ -30,6 +32,7 @@ log = logging.getLogger("mda.mailer")
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 MAILJET_URL = "https://api.mailjet.com/v3.1/send"
+RESEND_URL = "https://api.resend.com/emails"
 
 # In-process access token, reused until shortly before it expires (Google issues them for one hour).
 _token_cache: dict = {"value": "", "expires_at": 0.0}
@@ -83,8 +86,37 @@ def _mailjet_accepted(r) -> bool:
         return False
 
 
+def _resend_message_id(r) -> str:
+    """The id Resend returns for a queued message, or "" if the body is not what we expect."""
+    try:
+        message_id = r.json()["id"]
+    except (ValueError, KeyError, TypeError):
+        return ""
+    return message_id if isinstance(message_id, str) else ""
+
+
 def send(to: str, subject: str, text: str, html: str) -> SendResult:
     s = get_settings()
+    if s.email_mode == "resend":
+        if not (s.resend_api_key and s.email_from_address):
+            raise MailNotConfigured("resend: MDA_RESEND_API_KEY or MDA_EMAIL_FROM_ADDRESS is not set")
+        payload = {
+            "from": f"{s.email_from_name} <{s.email_from_address}>",
+            "to": [to],
+            "subject": subject,
+            "text": text,
+            "html": html,
+        }
+        try:
+            r = httpx.post(RESEND_URL, json=payload, timeout=10,
+                           headers={"Authorization": f"Bearer {s.resend_api_key}"})
+        except httpx.HTTPError as exc:
+            raise MailNotConfigured(f"resend unreachable: {type(exc).__name__}") from None
+        message_id = _resend_message_id(r) if r.status_code == 200 else ""
+        if not message_id:
+            raise MailNotConfigured(f"resend refused the message (HTTP {r.status_code})")
+        log.info("resend queued message id=%s (queued is not delivered)", message_id)
+        return SendResult(mode="resend", status="accepted")
     if s.email_mode == "gmail":
         if not (s.gmail_client_id and s.gmail_client_secret and s.gmail_refresh_token and s.email_from_address):
             raise MailNotConfigured("gmail: MDA_GMAIL_CLIENT_ID, MDA_GMAIL_CLIENT_SECRET, MDA_GMAIL_REFRESH_TOKEN "

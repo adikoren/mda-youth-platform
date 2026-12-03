@@ -43,10 +43,12 @@ class Settings(BaseSettings):
     vapid_subject: str = "mailto:admin@example.com"  # contact for the push services; must be a real-looking domain (not *.test)
     push_test_interval_seconds: int = 30
 
-    # Email (password reset). "gmail" sends through the Gmail API over HTTPS, as the dedicated Gmail account, using
-    # OAuth (gmail.send scope) and a refresh token. "capture" writes each message to a local folder for development;
-    # it must never be used live. "off" sends nothing; requests are still answered neutrally.
-    email_mode: str = "off"  # "mailjet" for live use, "gmail" (Gmail API), "capture" (local), "off"
+    # Email (password reset). "resend" is the live route: Resend's HTTPS API, sending from the verified domain.
+    # "gmail" sends through the Gmail API over HTTPS, as the dedicated Gmail account, using OAuth (gmail.send scope)
+    # and a refresh token. "capture" writes each message to a local folder for development; it must never be used
+    # live. "off" sends nothing; requests are still answered neutrally.
+    email_mode: str = "off"  # "resend" for live use, "gmail" (Gmail API), "capture" (local), "off"; "mailjet" is dormant
+    resend_api_key: str = ""  # Resend key with sending access only; never logged or returned
     mailjet_api_key: str = ""
     mailjet_api_secret: str = ""
     gmail_client_id: str = ""
