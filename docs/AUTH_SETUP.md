@@ -1,18 +1,14 @@
 # Password reset and Google sign-in: setup
 
-Status: 2026-12-03. Secrets live on the server in `/etc/mda/env` and on the owner's Mac in `~/mda-local-data/` (outside Git). Never paste them into a chat or a commit.
+Status: 2026-12-04. Secrets live on the server in `/etc/mda/env` and on the owner's Mac in `~/mda-local-data/` (outside Git). Never paste them into a chat or a commit.
 
 Server state is in [DEPLOYMENT.md](DEPLOYMENT.md). This file describes how the features work and how to set them up.
 
 ## 1. Email: password reset through Resend
 
-Live reset emails are sent by **Resend** (HTTPS API) from the verified domain `youthrishon.com`. This is the only live route.
+**Resend is the only email provider.** Reset emails are sent through Resend's HTTPS API from the verified domain `youthrishon.com`. Mailjet, Brevo and Gmail sending have been removed from the code. SMTP is not used: the Droplet cannot reach SMTP ports.
 
-- SMTP is not used: the Droplet cannot reach SMTP ports.
-- Gmail API is kept as an alternative (section 1.4). Its setup is not finished.
-- Mailjet is closed and is not used. `MDA_EMAIL_MODE=mailjet` remains in `backend/app/accounts/mailer.py` as dormant code only. Do not select it.
-
-Resend, like Gmail, answers "accepted" when it queues a message. Queued is not proof of delivery.
+Resend answers "accepted" when it queues a message. Queued is not proof of delivery.
 
 ### 1.1 Variables
 
@@ -20,15 +16,15 @@ Names are read by `backend/app/core/config.py` (prefix `MDA_`).
 
 | Name | Value |
 |---|---|
-| `MDA_EMAIL_MODE` | `resend` for live use. `gmail` for the Gmail route. `capture` for local development (writes files, sends nothing). `off` sends nothing. |
+| `MDA_EMAIL_MODE` | `resend` for live use. `capture` for local development and the e2e stack (writes files, sends nothing). `off` sends nothing. |
 | `MDA_RESEND_API_KEY` | Resend API key with **sending access** only, created in the Resend dashboard. A production key, never a test key. |
 | `MDA_EMAIL_FROM_ADDRESS` | `notifications@youthrishon.com` (must be on the verified domain). |
 | `MDA_EMAIL_FROM_NAME` | Defaults to `נוער מדא`. |
 | `MDA_PUBLIC_BASE_URL` | `https://youthrishon.com`. Reset links are built from this only, never from a request header. |
 | `MDA_COOKIE_SECURE` | `true` on the public HTTPS site. |
-| `MDA_GMAIL_CLIENT_ID`, `MDA_GMAIL_CLIENT_SECRET`, `MDA_GMAIL_REFRESH_TOKEN` | Gmail route only. |
+| `MDA_EMAIL_CAPTURE_DIR` | Local only: folder for captured messages. Defaults to `~/mda-local-data/outbox`. |
 
-With `MDA_EMAIL_MODE=resend`, the app refuses to send unless `MDA_RESEND_API_KEY` and `MDA_EMAIL_FROM_ADDRESS` are both set. A key alone does nothing; the mode must be `resend`.
+With `MDA_EMAIL_MODE=resend`, the app refuses to send unless `MDA_RESEND_API_KEY` and `MDA_EMAIL_FROM_ADDRESS` are both set. A key alone does nothing; the mode must be `resend`. Any other mode value sends nothing.
 
 When Resend accepts a message, the app logs the Resend message id (not a secret). When it refuses or cannot be reached, the reset request is still answered neutrally, no usable link is left behind, and the server logs `password reset not sent: <reason>`. The key and the link are never logged.
 
@@ -36,7 +32,7 @@ When Resend accepts a message, the app logs the Resend message id (not a secret)
 
 1. In Resend, the domain `youthrishon.com` must show as **verified**. Its DNS records are in Spaceship: DKIM TXT `resend._domainkey`, the `rsend` and `send` CNAMEs, and the `_dmarc` TXT.
 2. In Resend, go to **API Keys → Create API key**. Give it **Sending access** only, restricted to `youthrishon.com` if offered. Copy it once.
-3. Enter the key on the server yourself (section 1.5). Never paste it into a chat, a commit or a shared screen.
+3. Enter the key on the server yourself (section 1.4). Never paste it into a chat, a commit or a shared screen.
 
 ### 1.3 Test with one real message
 
@@ -46,22 +42,10 @@ When Resend accepts a message, the app logs the Resend message id (not a secret)
 4. If nothing arrives after a few minutes, check the Resend dashboard (**Emails**) for the status of the message. Then check the server log, which records the reason and never a secret:
 
    ```bash
-   journalctl -u mda-api -n 50 --no-pager
+   journalctl -u mda-api -n 50 --no-pager | grep -E 'resend|password reset'
    ```
 
-### 1.4 Gmail API route (alternative, not finished)
-
-Use only if Resend is not available. The Google steps below were not completed successfully.
-
-1. Sign in with the dedicated Gmail account. Create a project (for example `mda-youth`).
-2. **APIs & Services → Library**: enable the **Gmail API**.
-3. **APIs & Services → OAuth consent screen**: user type **External**, app name `נוער מדא`, support and developer e-mail = the Gmail address. Under **Scopes**, add `https://www.googleapis.com/auth/gmail.send` only.
-4. Press **Publish app** (move to "In production"). While the app stays in "Testing", Google expires refresh tokens after 7 days and reset emails stop.
-5. **Credentials → Create credentials → OAuth client ID**, type **Desktop app**.
-6. From the repository folder run `python3 scripts/gmail-refresh-token.py`. It writes `~/mda-local-data/gmail-oauth.env` (permissions 600) and prints only that path.
-7. On the server, set `MDA_EMAIL_MODE=gmail`, `MDA_GMAIL_CLIENT_ID`, `MDA_GMAIL_CLIENT_SECRET`, `MDA_GMAIL_REFRESH_TOKEN` and `MDA_EMAIL_FROM_ADDRESS` in `/etc/mda/env`, then `systemctl restart mda-api`.
-
-### 1.5 Switching the server to Resend (owner runs this)
+### 1.4 Switching the server to Resend (owner runs this)
 
 Not yet applied. Run the read-only checks in DEPLOYMENT.md first, then:
 
@@ -77,7 +61,7 @@ Not yet applied. Run the read-only checks in DEPLOYMENT.md first, then:
    grep -E '^MDA_(EMAIL_MODE|EMAIL_FROM_ADDRESS|PUBLIC_BASE_URL|COOKIE_SECURE)=' /etc/mda/env
    ```
 
-3. Edit the file yourself (`nano /etc/mda/env`). Set or change only these lines, and enter the key yourself:
+3. Edit the file yourself (`nano /etc/mda/env`). Set these lines, enter the key yourself, and remove any `MDA_MAILJET_*`, `MDA_GMAIL_*` or `MDA_BREVO_*`/`BREVO_*` lines:
 
    ```
    MDA_EMAIL_MODE=resend
@@ -109,11 +93,13 @@ Not yet applied. Run the read-only checks in DEPLOYMENT.md first, then:
 cp -a /etc/mda/env.bak-<the-stamp> /etc/mda/env && systemctl restart mda-api
 ```
 
-If the restored file still has `MDA_EMAIL_MODE=mailjet`, sending is refused (Mailjet is not used) and reset requests are still answered neutrally. Set `MDA_EMAIL_MODE=off` to stop attempts entirely.
+If the restored file has an old mode, the new code refuses to send (it has no Mailjet, Brevo or Gmail route), and reset requests are still answered neutrally. Set `MDA_EMAIL_MODE=off` to stop attempts entirely.
 
 ## 2. Google sign-in (deferred, not a priority)
 
 Not configured on the server. `GET /api/auth/capabilities` returns `{"google": false}` and `GET /api/auth/google/start` returns 404 (checked 2026-12-03). The button is hidden until both variables are set.
+
+Google sign-in uses only the identity scopes (`openid`, `email`, `profile`). It does not send mail and does not use Gmail.
 
 Variables: `MDA_GOOGLE_CLIENT_ID`, `MDA_GOOGLE_CLIENT_SECRET`. The redirect URI is built from `MDA_PUBLIC_BASE_URL`.
 
@@ -132,7 +118,9 @@ Linking an existing account: sign in with email and password, open **החשבו�
 
 ## 3. Automated tests
 
-The tests use a capture folder, a fake HTTP layer for Resend, Gmail and Google, and mocked Google responses. Nothing is sent to real people during testing. The real Resend send, the real Google token exchange and the real consent flow are checked by hand, as above.
+The tests use a capture folder, a fake HTTP layer for the Resend API, and mocked Google responses. Nothing is sent to real people during testing. The real Resend send and the real Google consent flow are checked by hand, as above.
+
+The Playwright e2e test (`frontend/e2e/password-reset.spec.ts`) runs against the disposable e2e stack, which captures mail to a folder (`scripts/e2e-stack.sh`).
 
 ```bash
 cd backend

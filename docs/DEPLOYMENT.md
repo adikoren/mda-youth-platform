@@ -20,7 +20,7 @@ Each item below is marked:
 | Google sign-in | Verified off | `/api/auth/capabilities` → `{"google":false}`; `/api/auth/google/start` → 404 |
 | Deployed frontend build | Verified old | Public files have `last-modified: Thu, 29 Oct 2026`. The frontend has not been republished since then. |
 | Deployed API code | Unknown | Check with 4.3. The Resend code is not on the server and exists only on the feature branch. |
-| Email provider | Decided: Resend | Mailjet is not used. Server mode not yet checked (4.5). |
+| Email provider | Resend, the only provider | Not yet on the server; mode not yet checked (4.5). Mailjet, Brevo and Gmail sending are removed from the code. |
 | Resend sending domain | Reported | Owner says `youthrishon.com` is verified in Resend. |
 | Security headers | Open | Verified absent on `https://youthrishon.com/`: no `Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`. `server: Caddy` is exposed. |
 | `sw.js` cache header | Open | Verified: no `Cache-Control`. |
@@ -227,3 +227,68 @@ Publication of schedules stays manual. Nothing here publishes anything.
 - **One worker is enough.** A second one is safe: there is an advisory lock, and the outbox dedup keys are unique.
 - **Server time** must be NTP-synchronised. Opening times are computed in Asia/Jerusalem from UTC.
 - **Secrets** live only in `/etc/mda/env` and key files on the server. Never in Git or chat.
+
+## 8. Release: password reset through Resend
+
+Scope: the feature branch `feature/password-reset-resend` only. It removes every other email provider, keeps Google sign-in and local capture testing, and adds nothing to the database (no migration). Nothing here is merged or deployed until the owner approves each step.
+
+### 8.1 Before merging
+
+1. Review the change: `git diff develop..feature/password-reset-resend`.
+2. Run the backend suite against a local `*_test` database:
+
+   ```bash
+   cd backend
+   MDA_TEST_DATABASE_URL=postgresql+psycopg://<user>@localhost:5432/mda_test python -m pytest -q
+   ```
+
+3. Run the password-reset e2e test on the disposable stack (capture mode, nothing sent):
+
+   ```bash
+   scripts/e2e-stack.sh up
+   # then, from frontend/: npx playwright test e2e/password-reset.spec.ts
+   scripts/e2e-stack.sh down
+   ```
+
+4. **Choose the merge target.** `develop` has the Resend code base. `main` has a different password-reset line (Brevo, merged through PR #5, commit `6ccdddc`). Merging the branch into `main` would conflict in `mailer.py`, `config.py`, the password-reset tests and `AUTH_SETUP.md`. The resolution keeps the Resend version and drops Brevo. Owner decision needed before the merge.
+
+### 8.2 Production environment (`/etc/mda/env`)
+
+Set, with values entered by the owner on the server (never in chat or Git):
+
+```
+MDA_EMAIL_MODE=resend
+MDA_RESEND_API_KEY=<production Resend key, sending access only>
+MDA_EMAIL_FROM_ADDRESS=notifications@youthrishon.com
+MDA_PUBLIC_BASE_URL=https://youthrishon.com
+MDA_COOKIE_SECURE=true
+```
+
+Remove if present: `MDA_MAILJET_API_KEY`, `MDA_MAILJET_API_SECRET`, `MDA_GMAIL_CLIENT_ID`, `MDA_GMAIL_CLIENT_SECRET`, `MDA_GMAIL_REFRESH_TOKEN`, and any `BREVO_*` / `MDA_BREVO_*` line. Keep `MDA_GOOGLE_*` only if Google sign-in is enabled.
+
+### 8.3 Deploy (after approval)
+
+1. Back up `/etc/mda/env` (AUTH_SETUP.md 1.4, step 1).
+2. Update the code on the server, following section 6 (commit, update, `pip install -r requirements.txt`, `alembic upgrade head` which is a no-op for this change, `npm ci && npm run build`).
+3. Set the environment as in 8.2.
+4. `systemctl restart mda-api && systemctl is-active mda-api`.
+5. `curl -sS https://youthrishon.com/api/health` → `{"ok":true}`.
+
+### 8.4 End-to-end test (owner, after deployment)
+
+1. Open `https://youthrishon.com/login`, choose "שכחתי סיסמה", enter the owner's registered address. The screen shows the neutral message.
+2. Within a few minutes, the email arrives from `notifications@youthrishon.com` with the reset link. Check the inbox and spam.
+3. Open the link, set a new password, and sign in with it. The old password must fail.
+4. Check the Resend dashboard (**Emails**): the message shows as delivered, and its id matches the id in the server log:
+
+   ```bash
+   journalctl -u mda-api --since "15 min ago" --no-pager | grep -E 'resend|password reset'
+   ```
+
+5. Negative check: enter an address that is not registered. The screen shows the same neutral message, and no new email appears in Resend.
+
+### 8.5 Rollback
+
+- Environment: `cp -a /etc/mda/env.bak-<stamp> /etc/mda/env && systemctl restart mda-api`.
+- Code: revert the merge commit on the server's release branch, then repeat 8.3 steps 2 to 4. An old mode value in the environment is refused by the code, so rollback never sends through a closed provider.
+
