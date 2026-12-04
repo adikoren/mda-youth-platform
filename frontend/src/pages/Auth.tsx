@@ -66,7 +66,10 @@ export function Login() {
         {googleReason && <div className="error" role="alert">{GOOGLE_REASONS[googleReason] ?? "ההתחברות עם Google נכשלה."}</div>}
         <button className="btn primary" disabled={busy}>כניסה</button>
         {googleOn && (
-          <a className="btn block" href="/api/auth/google/start">התחברות עם Google</a>
+          <>
+            <a className="btn block" href="/api/auth/google/start">התחברות עם Google</a>
+            <div className="muted">חשבון שנרשם עם Google נכנס רק עם Google.</div>
+          </>
         )}
         <div className="muted"><Link to="/forgot">שכחתי סיסמה</Link></div>
         <div className="muted">אין לך חשבון? <Link to="/signup">הרשמה</Link></div>

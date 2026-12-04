@@ -2,20 +2,22 @@
 from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.access.context import Actor
 from app.access.dependencies import get_active_actor, now_dep
 from app.accounts import google, reset
-from app.accounts.models import User
+from app.accounts.models import ExternalIdentity, SsoSignup, User
 from app.accounts.router import EMAIL_PATTERN, _issue_session, rate_limiter
-from app.accounts.security import MIN_PASSWORD_LENGTH, verify_password
+from app.accounts.security import MIN_PASSWORD_LENGTH, hash_password, normalize_email, token_hash, verify_password
 from app.audit.service import record
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.core.errors import AppError, not_found
+from app.core.errors import AppError, conflict, not_found
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -130,8 +132,70 @@ def google_callback(code: str = "", state: str = "", error: str = "", db: Sessio
         return back_with(exc.reason)
     if outcome.purpose == "link":
         return RedirectResponse(f"{base}/profile?google=linked", status_code=302)
+    if outcome.purpose == "signup":
+        # New Google identity: the person chooses a weekday on the next page. The cookie is single use and short-lived.
+        response = RedirectResponse(f"{base}/signup/google", status_code=302)
+        response.set_cookie(SSO_COOKIE, outcome.draft_token, max_age=SSO_MINUTES * 60, httponly=True,
+                            secure=get_settings().cookie_secure, samesite="lax", path="/")
+        return response
     response = RedirectResponse(f"{base}/", status_code=302)
     _issue_session(db, response, outcome.user, now)
     record(db, actor_id=outcome.user.id, action="login_google", object_type="user", object_id=outcome.user.id, now=now)
+    db.commit()
+    return response
+
+
+# ---- SSO registration (Google): a new identity chooses a weekday, then waits for a manager's approval ----
+
+SSO_COOKIE = "mda_sso_signup"
+SSO_MINUTES = 30
+
+
+class SsoSignupIn(BaseModel):
+    # extra="forbid": no role, level or status can be sent. The weekday is a preference; a manager confirms it.
+    model_config = ConfigDict(extra="forbid")
+    requested_weekday: int = Field(ge=0, le=6)
+    phone: str | None = Field(default=None, max_length=32)
+
+
+def _draft(db: Session, request: Request, now: datetime) -> SsoSignup | None:
+    token = request.cookies.get(SSO_COOKIE)
+    if not token:
+        return None
+    return db.scalar(select(SsoSignup).where(SsoSignup.token_hash == token_hash(token), SsoSignup.used_at.is_(None),
+                                             SsoSignup.expires_at > now))
+
+
+@router.get("/sso/signup")
+def sso_signup_details(request: Request, db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
+    draft = _draft(db, request, now)
+    if draft is None:
+        raise not_found("sso_signup_missing", "פג תוקף ההרשמה. נסו להתחבר שוב עם Google.")
+    return {"email": draft.email, "full_name": draft.full_name}
+
+
+@router.post("/sso/signup", status_code=201)
+def sso_signup(body: SsoSignupIn, request: Request, db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
+    draft = _draft(db, request, now)
+    if draft is None:
+        raise AppError(400, "sso_signup_missing", "פג תוקף ההרשמה. נסו להתחבר שוב עם Google.")
+    draft.used_at = now  # single use, whatever the outcome below
+    response = JSONResponse({"status": "pending"}, status_code=201)
+    response.delete_cookie(SSO_COOKIE, path="/")
+    # The same answer whether or not an account with this address already exists, so no account is revealed.
+    if db.scalar(select(User.id).where(User.email == draft.email)) is not None:
+        db.commit()
+        return response
+    user = User(email=draft.email, full_name=draft.full_name, phone=(body.phone or "").strip() or None,
+                password_hash=None, status="pending", requested_weekday=body.requested_weekday, created_at=now)
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise conflict("sso_signup_conflict", "לא ניתן להשלים את ההרשמה. נסו להתחבר שוב.")
+    db.add(ExternalIdentity(provider=draft.provider, subject=draft.subject, user_id=user.id, created_at=now))
+    record(db, actor_id=user.id, action="sso_signup", object_type="user", object_id=user.id, now=now)
+    _issue_session(db, response, user, now)
     db.commit()
     return response
