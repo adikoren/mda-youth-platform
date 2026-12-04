@@ -22,6 +22,7 @@ def capture(tmp_path, monkeypatch):
     s = get_settings()
     monkeypatch.setattr(s, "email_mode", "capture")
     monkeypatch.setattr(s, "email_capture_dir", str(tmp_path))
+    monkeypatch.setattr(s, "email_capture_allowed", True)
     monkeypatch.setattr(s, "public_base_url", "http://localhost:5173")
     reset_ip_limiter.clear()
     reset_email_limiter.clear()
@@ -62,7 +63,7 @@ def test_a_reset_link_is_not_sent_when_email_is_not_configured(world, clock, cap
     monkeypatch.setattr(get_settings(), "email_mode", "off")
     r = forgot("thu.youth@x.test")
     assert r.status_code == 200 and r.json() == {"message": reset.NEUTRAL_MESSAGE}
-    assert db.query(PasswordReset).count() == 0  # the unsent link is discarded, not left valid
+    assert db.query(PasswordReset).filter(PasswordReset.used_at.is_(None)).count() == 0  # the unsent link is revoked, not left valid
 
 
 def test_the_link_uses_only_the_configured_base_address(world, clock, capture, monkeypatch):
@@ -80,13 +81,13 @@ def test_token_resets_once_then_is_used_and_sessions_are_revoked(world, clock, c
     forgot("thu.youth@x.test")
     token = token_from(capture)
     assert db.scalar(select(PasswordReset.token_hash).where(PasswordReset.token_hash == token_hash(token)))
-    assert Client().get(f"/api/auth/password/token-status?token={token}").json() == {"status": "valid"}
+    assert Client().post("/api/auth/password/token-status", {"token": token}).json() == {"status": "valid"}
 
     ok = Client().post("/api/auth/password/reset", {"token": token, "password": NEW_PASSWORD})
     assert ok.status_code == 200 and ok.json() == {"status": "ok"}
     again = Client().post("/api/auth/password/reset", {"token": token, "password": "another-pass-789"})
     assert again.status_code == 400 and again.json()["code"] == "reset_used"
-    assert Client().get(f"/api/auth/password/token-status?token={token}").json() == {"status": "used"}
+    assert Client().post("/api/auth/password/token-status", {"token": token}).json() == {"status": "used"}
     # The earlier session is gone; the new password works; the old one does not.
     assert before.get("/api/auth/me").status_code == 401
     assert Client().post("/api/auth/login", {"email": "thu.youth@x.test", "password": NEW_PASSWORD}).status_code == 200
@@ -122,8 +123,8 @@ def test_a_second_request_replaces_the_first_link(world, clock, capture):
     first = token_from(capture)
     forgot("thu.youth@x.test")
     second = token_from(capture)
-    assert Client().get(f"/api/auth/password/token-status?token={first}").json() == {"status": "used"}
-    assert Client().get(f"/api/auth/password/token-status?token={second}").json() == {"status": "valid"}
+    assert Client().post("/api/auth/password/token-status", {"token": first}).json() == {"status": "used"}
+    assert Client().post("/api/auth/password/token-status", {"token": second}).json() == {"status": "valid"}
 
 
 def test_only_hashes_of_tokens_are_stored(world, clock, capture, db):
@@ -248,7 +249,7 @@ def test_an_unknown_google_identity_gets_no_account(world, clock, google_on, mon
     monkeypatch.setattr(google, "exchange_code", lambda code: "raw")
     monkeypatch.setattr(google, "verify_id_token", lambda raw: claims("555", "stranger@x.test", "N-n"))
     r = callback("c3", "S-n")
-    assert "reason=no_account" in r.headers["location"]
+    assert "reason=not_linked" in r.headers["location"]
     assert db.query(User).count() == before  # the existing signup and approval process still applies
 
 
@@ -334,51 +335,127 @@ def test_provider_errors_fail_safely(world, clock, google_on, monkeypatch):
     assert "reason=provider_unavailable" in callback("c10", "S-p").headers["location"]
 
 
-# ---------- Brevo: accepted is not delivered; outages stay safe ----------
+# ---------- Resend (live route): queued is not delivered; refusals and outages stay safe ----------
 
-def test_brevo_accepted_is_reported_as_accepted_not_delivered(world, clock, monkeypatch, db):
+RESEND_KEY = "re_not_a_real_resend_key"
+RESEND_FROM = "notifications@youthrishon.com"
+
+
+@pytest.fixture
+def resend_on(monkeypatch):
     from app.accounts import mailer
-    clock.set(at("2026-10-12", "21:00"))
     s = get_settings()
-    monkeypatch.setattr(s, "email_mode", "brevo")
-    monkeypatch.setattr(s, "brevo_api_key", "mock-key")
-    monkeypatch.setattr(s, "email_from_address", "noreply@example.test")
+    monkeypatch.setattr(s, "email_mode", "resend")
+    monkeypatch.setattr(s, "resend_api_key", RESEND_KEY)
+    monkeypatch.setattr(s, "email_from_address", RESEND_FROM)
+    return mailer
+
+
+def fake_resend(monkeypatch, mailer, status=200, body=None):
+    seen = []
+    if body is None:
+        body = {"id": "49a3999c-0ce1-4ea6-ab68-afcd6dc2e694"}
 
     class Resp:
-        status_code = 201
+        status_code = status
 
-    monkeypatch.setattr(mailer.httpx, "post", lambda url, **kw: Resp())
-    result = mailer.send(to="thu.youth@x.test", subject="s", text="t", html="h")
-    assert result.mode == "brevo" and result.status == "accepted"  # queued by the provider, not delivered
+        def json(self):
+            if isinstance(body, Exception):
+                raise body
+            return body
+
+    def post(url, **kw):
+        seen.append((url, kw))
+        return Resp()
+
+    monkeypatch.setattr(mailer.httpx, "post", post)
+    return seen
 
 
-def test_brevo_outage_answers_neutrally_and_leaves_no_usable_link(world, clock, monkeypatch, db):
-    import httpx
-    from app.accounts import mailer
+def test_resend_queued_is_reported_as_accepted_not_delivered(world, clock, resend_on, monkeypatch):
+    seen = fake_resend(monkeypatch, resend_on)
+    result = resend_on.send(to="thu.youth@x.test", subject="איפוס סיסמה", text="קישור", html="<p>קישור</p>")
+    assert result.mode == "resend" and result.status == "accepted"  # queued by Resend, not delivered
+    url, kw = seen[0]
+    assert url == resend_on.RESEND_URL
+    assert kw["headers"] == {"Authorization": f"Bearer {RESEND_KEY}"}
+    payload = kw["json"]
+    assert payload["from"] == f"נוער מדא <{RESEND_FROM}>"
+    assert payload["to"] == ["thu.youth@x.test"]
+    assert payload["subject"] == "איפוס סיסמה"
+    assert payload["text"] == "קישור" and payload["html"] == "<p>קישור</p>"
+
+
+def test_resend_refusal_is_safe_and_does_not_leak_the_key(world, clock, resend_on, monkeypatch):
+    fake_resend(monkeypatch, resend_on, status=401, body={"name": "validation_error", "message": "bad key"})
+    with pytest.raises(resend_on.MailNotConfigured) as exc:
+        resend_on.send(to="a@x.test", subject="s", text="t", html="h")
+    assert "HTTP 401" in str(exc.value)
+    assert RESEND_KEY not in str(exc.value)
+
+
+@pytest.mark.parametrize("body", [{}, {"id": ""}, {"id": None}, {"id": 7}, {"message": "queued"}, ValueError("not json")])
+def test_resend_200_without_a_message_id_is_a_refusal(world, clock, resend_on, monkeypatch, body):
+    fake_resend(monkeypatch, resend_on, status=200, body=body)
+    with pytest.raises(resend_on.MailNotConfigured):
+        resend_on.send(to="a@x.test", subject="s", text="t", html="h")
+
+
+def test_resend_missing_key_is_refused_before_any_call(world, clock, resend_on, monkeypatch):
+    seen = fake_resend(monkeypatch, resend_on)
+    monkeypatch.setattr(get_settings(), "resend_api_key", "")
+    with pytest.raises(resend_on.MailNotConfigured):
+        resend_on.send(to="a@x.test", subject="s", text="t", html="h")
+    assert seen == []
+
+
+def test_resend_missing_sender_address_is_refused_before_any_call(world, clock, resend_on, monkeypatch):
+    seen = fake_resend(monkeypatch, resend_on)
+    monkeypatch.setattr(get_settings(), "email_from_address", "")
+    with pytest.raises(resend_on.MailNotConfigured):
+        resend_on.send(to="a@x.test", subject="s", text="t", html="h")
+    assert seen == []
+
+
+def test_resend_reset_flow_sends_one_message_with_the_link_to_the_registered_address(world, clock, resend_on,
+                                                                                    monkeypatch, db):
     clock.set(at("2026-10-12", "21:00"))
-    s = get_settings()
-    monkeypatch.setattr(s, "email_mode", "brevo")
-    monkeypatch.setattr(s, "brevo_api_key", "mock-key")
-    monkeypatch.setattr(s, "email_from_address", "noreply@example.test")
+    seen = fake_resend(monkeypatch, resend_on)
+    assert forgot("thu.youth@x.test").json() == {"message": reset.NEUTRAL_MESSAGE}
+    assert len(seen) == 1
+    payload = seen[0][1]["json"]
+    assert payload["to"] == ["thu.youth@x.test"]
+    assert "/reset?token=" in payload["text"] and "/reset?token=" in payload["html"]
+    assert db.query(PasswordReset).count() == 1
+
+
+def test_resend_unknown_address_sends_nothing_and_answers_the_same(world, clock, resend_on, monkeypatch, db):
+    clock.set(at("2026-10-12", "21:00"))
+    seen = fake_resend(monkeypatch, resend_on)
+    assert forgot("nobody@x.test").json() == {"message": reset.NEUTRAL_MESSAGE}
+    assert seen == []
+    assert db.query(PasswordReset).count() == 0
+
+
+def test_resend_outage_answers_neutrally_and_leaves_no_usable_link(world, clock, resend_on, monkeypatch, db):
+    import httpx
+    clock.set(at("2026-10-12", "21:00"))
 
     def down(url, **kw):
         raise httpx.ConnectError("unreachable")
-    monkeypatch.setattr(mailer.httpx, "post", down)
+    monkeypatch.setattr(resend_on.httpx, "post", down)
     r = forgot("thu.youth@x.test")
     assert r.status_code == 200 and r.json() == {"message": reset.NEUTRAL_MESSAGE}
-    assert db.query(PasswordReset).count() == 0
+    assert db.query(PasswordReset).filter(PasswordReset.used_at.is_(None)).count() == 0
 
 
-def test_brevo_refusal_answers_neutrally(world, clock, monkeypatch, db):
-    from app.accounts import mailer
+def test_resend_key_never_reaches_the_url_or_the_logs(world, clock, resend_on, monkeypatch, caplog):
+    import logging
     clock.set(at("2026-10-12", "21:00"))
-    s = get_settings()
-    monkeypatch.setattr(s, "email_mode", "brevo")
-    monkeypatch.setattr(s, "brevo_api_key", "mock-key")
-    monkeypatch.setattr(s, "email_from_address", "noreply@example.test")
-
-    class Refused:
-        status_code = 401
-    monkeypatch.setattr(mailer.httpx, "post", lambda url, **kw: Refused())
-    assert forgot("thu.youth@x.test").json() == {"message": reset.NEUTRAL_MESSAGE}
-    assert db.query(PasswordReset).count() == 0
+    seen = fake_resend(monkeypatch, resend_on, status=500, body={"message": "server"})
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(resend_on.MailNotConfigured):
+            resend_on.send(to="a@x.test", subject="s", text="t", html="h")
+    url, kw = seen[0]
+    assert RESEND_KEY not in url
+    assert RESEND_KEY not in caplog.text

@@ -2,7 +2,8 @@
 atomic consumption, all sessions revoked on success. A reset never changes status, roles or approval, and never
 signs the person in. Rate limits are per IP and per account identifier, without locking out normal logins."""
 import logging
-from datetime import datetime, timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -12,6 +13,7 @@ from app.accounts.models import AuthSession, PasswordReset, User
 from app.accounts.security import hash_password, new_token, normalize_email, reset_email_limiter, reset_ip_limiter, token_hash
 from app.audit.service import record
 from app.core.config import get_settings
+from app.core.db import get_engine
 
 log = logging.getLogger("mda.reset")
 
@@ -25,37 +27,57 @@ def _reset_link(token: str) -> str:
     return f"{base}/reset?token={token}"
 
 
-def request_reset(db: Session, email: str, ip: str, now: datetime) -> None:
-    """Always returns None to the caller: the HTTP answer never depends on what happened here."""
+@dataclass(frozen=True)
+class PendingReset:
+    """A saved reset link that still has to be emailed. The token itself is never stored in this form."""
+    user_id: object
+    email: str
+    token: str
+
+
+def request_reset(db: Session, email: str, ip: str, now: datetime) -> PendingReset | None:
+    """Saves a new link for a known, active account and returns it. The caller answers neutrally and sends the
+    email afterwards with deliver(), so the response time does not depend on the mail provider."""
     email = normalize_email(email)
     if not reset_ip_limiter.allow(ip) or not reset_email_limiter.allow(email):
-        return
+        return None
     user = db.scalar(select(User).where(User.email == email))
-    if user is None or user.password_hash is None:
-        return
+    if user is None or user.password_hash is None or user.status == "inactive":
+        return None
     # A new request replaces any earlier unused link for this account.
     db.execute(update(PasswordReset).where(PasswordReset.user_id == user.id, PasswordReset.used_at.is_(None))
                .values(used_at=now))
     token = new_token()
     db.add(PasswordReset(user_id=user.id, token_hash=token_hash(token), created_at=now,
                          expires_at=now + timedelta(minutes=get_settings().reset_token_minutes)))
-    db.flush()
+    db.commit()
+    return PendingReset(user_id=user.id, email=user.email, token=token)
+
+
+def deliver(pending: PendingReset) -> None:
+    """Sends the saved link. Runs after the response. If the mail cannot be sent, the link is revoked so it cannot
+    be used without the person having received it. Only the reason is logged, never the token."""
     try:
+        link = _reset_link(pending.token)
         mailer.send(
-            to=user.email,
+            to=pending.email,
             subject="איפוס סיסמה — נוער מדא",
-            text=f"לאיפוס הסיסמה פתחו את הקישור (תקף לשעה אחת):\n{_reset_link(token)}\n\nאם לא ביקשתם, אפשר להתעלם.",
+            text=f"לאיפוס הסיסמה פתחו את הקישור (תקף לשעה אחת):\n{link}\n\nאם לא ביקשתם, אפשר להתעלם.",
             html=f'<p dir="rtl">לאיפוס הסיסמה לחצו על הקישור (תקף לשעה אחת):</p>'
-                 f'<p dir="rtl"><a href="{_reset_link(token)}">איפוס סיסמה</a></p>'
+                 f'<p dir="rtl"><a href="{link}">איפוס סיסמה</a></p>'
                  f'<p dir="rtl">אם לא ביקשתם, אפשר להתעלם.</p>',
         )
     except mailer.MailNotConfigured as exc:
-        # The link was not sent, so it must not stay valid. Only the reason is logged, never the token.
-        db.rollback()
-        log.warning("password reset not sent: %s", exc)
+        log.error("password reset email not sent; link revoked (reason: %s)", exc)
+        with Session(get_engine()) as db:
+            db.execute(update(PasswordReset).where(PasswordReset.token_hash == token_hash(pending.token))
+                       .values(used_at=datetime.now(timezone.utc)))
+            db.commit()
         return
-    record(db, actor_id=user.id, action="password_reset_requested", object_type="user", object_id=user.id, now=now)
-    db.commit()
+    with Session(get_engine()) as db:
+        record(db, actor_id=pending.user_id, action="password_reset_requested", object_type="user",
+               object_id=pending.user_id, now=datetime.now(timezone.utc))
+        db.commit()
 
 
 def token_status(db: Session, token: str, now: datetime) -> str:
