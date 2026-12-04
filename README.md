@@ -6,7 +6,7 @@
 
 Hebrew-only, RTL, mobile-first web app. FastAPI + synchronous SQLAlchemy 2 + PostgreSQL + Alembic, React/TypeScript (Vite), with a PostgreSQL outbox and a Python worker. Modular monolith.
 
-**Deployment:** prepared for DigitalOcean App Platform but not deployed — see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) and [`.do/app.yaml`](.do/app.yaml).
+**Deployment:** runs on a DigitalOcean Droplet at https://188-166-161-195.sslip.io (Caddy + systemd `mda-api`; the worker service is installed with `deploy/droplet/install-worker.sh`). See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the status and the open checklist; `.do/app.yaml` is an unused earlier plan.
 
 **Read first:** [`DESIGN_REVIEW.md`](DESIGN_REVIEW.md) (approved design, 2026-10-12), [`CLAUDE_START.md`](CLAUDE_START.md) and [`docs/DECISIONS.md`](docs/DECISIONS.md) (implementation decisions). The older handoff files (`PRODUCT_REQUIREMENTS.md`, `ARCHITECTURE.md`, …) remain for background; the revised design wins where they conflict.
 
@@ -55,7 +55,7 @@ uvicorn app.main:app --reload --port 8000
 python -m app.cli seed-demo
 
 # 3. Worker (separate terminal; reminders + outbox processing)
-python -m app.notifications.worker          # or --once for a single pass
+python -m app.notifications.worker          # required: opens dates at their configured time (D-85), reminders, outbox; --once for a single pass
 
 # 4. Frontend (separate terminal)
 cd frontend && npm install && npm run dev   # http://localhost:5173 (proxies /api to :8000)
@@ -103,7 +103,7 @@ A second browser run at 360px (production build, 2026-10-12) covered the new wor
 ## Honest status
 
 - Phone notifications are **not connected**. Messages are stored and shown in-app as "מוצג באפליקציה בלבד" (status `simulated`); none is claimed as delivered.
-- No real personal data, no deployment. `MDA_COOKIE_SECURE=true` is required for any HTTPS deployment.
+- Deployed on a DigitalOcean Droplet (D-87); not yet used with real volunteers. `MDA_COOKIE_SECURE=true` is in effect there.
 - Offline journal drafts are kept in IndexedDB and synced on reconnect/open. With a production build the app can be **reopened** without a connection (service worker + bounded device copy, D-44). Tested in a desktop browser only, not yet on an iPhone/Android device. There is no closed-app background sync.
-- The notifications-off notice always shows for now, because no phone channel exists. Milestone D (PWA/Web Push device trial, password recovery, backups, deployment) is not started.
+- The notifications-off notice always shows for now, because no phone channel exists. Push opt-in and password reset exist; scheduling events are not yet sent to phones, and backups and monitoring are not set up (see docs/DEPLOYMENT.md).
 - Schedule-change notifications go to the assigned **and** waiting volunteers of each affected shift, one message per person per publication, only after publication (decided 2026-10-12, D-27).
