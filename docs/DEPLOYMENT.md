@@ -295,3 +295,7 @@ Remove if present: `MDA_MAILJET_API_KEY`, `MDA_MAILJET_API_SECRET`, `MDA_GMAIL_C
 - Environment: `cp -a /etc/mda/env.bak-<stamp> /etc/mda/env && systemctl restart mda-api`.
 - Code: revert the merge commit on the server's release branch, then repeat 8.3 steps 2 to 4. An old mode value in the environment is refused by the code, so rollback never sends through a closed provider.
 
+
+## Worker and automatic registration dates (D-85)
+
+The worker (`app.notifications.worker`, service `mda-worker`) opens registration dates at their configured time, sends reminders and delivers the outbox. Registration opens automatically only while the worker runs. Check its log after every deploy: a `pass:` line means it is running. `MDA_WORKER_POLL_SECONDS` is limited to 5 to 60 seconds.
