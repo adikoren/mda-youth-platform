@@ -1,7 +1,7 @@
 // Product requirements §12 (acceptance scenarios) that need several people or a changing clock. Each scenario uses
 // its own Thursday so they do not interfere. Time-dependent state is set on the disposable e2e database (db.ts).
 import { expect, test, type Page } from "@playwright/test";
-import { setWindow, firstTraineeEmailOnWeekday, sql, thursdayWithRegistrations, traineeIdByEmail } from "./db";
+import { dateTexts, firstTraineeEmailOnWeekday, setWindow, sql, thursdayWithRegistrations, traineeIdByEmail, upcomingDate } from "./db";
 import { ACCOUNTS, login, openDayBoard } from "./helpers";
 
 // These scenarios change shared state (invitations, windows, drafts), so they run once, on the phone project.
@@ -11,10 +11,15 @@ test.beforeEach(async ({}, testInfo) => {
 
 const INVITEE = "שירה כהן";            // unique name of demo.v007 (home Monday)
 const INVITEE_ACCOUNT = ACCOUNTS.monVolunteer;
-const DAY_GUEST = { date: "2026-11-05", text: /5\.11\.26/ };   // invitation, confirmation, guest access
-const DAY_LATE = { date: "2026-11-12", text: /12\.11\.26/ };   // late request from another day
+// Dates come from the seeded calendar at run time (it moves with today). The nearest Thursday is left to
+// scenarios-manager; these two scenarios take the next Thursdays after it, so the shared state never overlaps.
+const NEXT_THURSDAY = upcomingDate(4);
+const GUEST_DATE = upcomingDate(4, [NEXT_THURSDAY]);
+const LATE_DATE = upcomingDate(4, [NEXT_THURSDAY, GUEST_DATE]);
+const DAY_GUEST = { date: GUEST_DATE, text: new RegExp(dateTexts(GUEST_DATE).short.replace(/\./g, "\\.")) };   // invitation, confirmation, guest access
+const DAY_LATE = { date: LATE_DATE, text: new RegExp(dateTexts(LATE_DATE).short.replace(/\./g, "\\.")) };       // late request from another day
 // ambulance cancel returns crew to waiting: a Thursday that has registrants (chosen at run time)
-const DAY_CREW = { date: thursdayWithRegistrations(["2026-11-05", "2026-11-12"]), text: /./ };
+const DAY_CREW = { date: thursdayWithRegistrations([NEXT_THURSDAY, GUEST_DATE, LATE_DATE]), text: /./ };
 
 async function invite(page: Page, name: string) {
   await page.getByPlaceholder(/חיפוש מתנדב/).fill(name);

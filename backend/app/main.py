@@ -6,6 +6,7 @@ from app.access.dependencies import csrf_protect
 from app.accounts.router import router as auth_router
 from app.admin.router import admin as admin_router
 from app.admin.router import router as people_router
+from app.core import log_redaction
 from app.core.errors import AppError, app_error_handler
 from app.mentoring.router import router as journal_router
 from app.notifications.push_router import router as push_router
@@ -18,6 +19,7 @@ from app.scheduling.router import router as schedule_router
 
 
 def create_app() -> FastAPI:
+    log_redaction.install()   # before any request is logged: reset tokens in URLs must not reach the access log
     app = FastAPI(title="MDA youth platform", version="0.1.0", dependencies=[Depends(csrf_protect)])
     app.add_exception_handler(AppError, app_error_handler)
 

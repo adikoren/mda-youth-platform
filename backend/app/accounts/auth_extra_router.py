@@ -1,7 +1,7 @@
 """Routes for password reset and Google sign-in. They reuse the existing session and CSRF protections."""
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -49,17 +49,26 @@ def capabilities():
 
 
 @router.post("/password/forgot")
-def forgot_password(body: ForgotIn, request: Request, db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
+def forgot_password(body: ForgotIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db),
+                    now: datetime = Depends(now_dep)):
     ip = request.client.host if request.client else "?"
-    reset.request_reset(db, body.email, ip, now)
+    pending = reset.request_reset(db, body.email, ip, now)
+    if pending is not None:
+        # The email is sent after the answer, so a registered address does not answer more slowly than an unknown one.
+        background.add_task(reset.deliver, pending)
     # The same answer whatever happened: unknown address, pending or blocked account, limit reached, or no mail.
     return {"message": reset.NEUTRAL_MESSAGE}
 
 
-@router.get("/password/token-status")
-def reset_token_status(token: str = Query(min_length=20, max_length=200), db: Session = Depends(get_db),
-                       now: datetime = Depends(now_dep)):
-    return {"status": reset.token_status(db, token, now)}
+class TokenIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=20, max_length=200)
+
+
+@router.post("/password/token-status")
+def reset_token_status(body: TokenIn, db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
+    # POST: the token stays out of the URL, so browser history and Referer headers never carry it.
+    return {"status": reset.token_status(db, body.token, now)}
 
 
 @router.post("/password/reset")

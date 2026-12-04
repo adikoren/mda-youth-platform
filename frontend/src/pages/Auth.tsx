@@ -136,7 +136,7 @@ export function ResetPassword() {
 
   useEffect(() => {
     if (!token) { setStatus("invalid"); return; }
-    api.get<{ status: string }>(`/api/auth/password/token-status?token=${encodeURIComponent(token)}`)
+    api.post<{ status: string }>("/api/auth/password/token-status", { token })
       .then((r) => setStatus(r.status), () => setStatus("invalid"));
   }, [token]);
 
