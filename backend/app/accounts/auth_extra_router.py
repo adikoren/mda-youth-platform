@@ -155,7 +155,7 @@ class SsoSignupIn(BaseModel):
     # extra="forbid": no role, level or status can be sent. The weekday is a preference; a manager confirms it.
     model_config = ConfigDict(extra="forbid")
     requested_weekday: int = Field(ge=0, le=6)
-    phone: str | None = Field(default=None, max_length=32)
+    phone: str = Field(min_length=7, max_length=32, pattern=r"^[0-9+\-\s()]{7,32}$")  # required
 
 
 def _draft(db: Session, request: Request, now: datetime) -> SsoSignup | None:
@@ -186,7 +186,7 @@ def sso_signup(body: SsoSignupIn, request: Request, db: Session = Depends(get_db
     if db.scalar(select(User.id).where(User.email == draft.email)) is not None:
         db.commit()
         return response
-    user = User(email=draft.email, full_name=draft.full_name, phone=(body.phone or "").strip() or None,
+    user = User(email=draft.email, full_name=draft.full_name, phone=body.phone.strip(),
                 password_hash=None, status="pending", requested_weekday=body.requested_weekday, created_at=now)
     db.add(user)
     try:

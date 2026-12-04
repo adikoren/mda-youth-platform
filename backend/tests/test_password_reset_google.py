@@ -487,7 +487,7 @@ def test_sso_registration_creates_a_pending_account_without_password(world, cloc
     user = db.scalar(select(User).where(User.email == "new.person@x.test"))
     assert user.status == "pending" and user.password_hash is None and user.requested_weekday == 2
     assert db.scalar(select(ExternalIdentity.user_id).where(ExternalIdentity.subject == "777")) == user.id
-    assert c.post("/api/auth/sso/signup", {"requested_weekday": 2}).status_code == 400  # single use
+    assert c.post("/api/auth/sso/signup", {"requested_weekday": 2, "phone": "050-7654321"}).status_code == 400  # single use
     # An SSO account has no password: password login is refused.
     assert Client().post("/api/auth/login", {"email": "new.person@x.test", "password": PASSWORD}).status_code == 401
 
@@ -495,7 +495,7 @@ def test_sso_registration_creates_a_pending_account_without_password(world, cloc
 def test_sso_account_gets_no_password_reset_email(world, clock, google_on, monkeypatch, db, capture):
     clock.set(at("2026-10-12", "21:00"))
     c, _ = _start_sso(monkeypatch, "778", "another.person@x.test", "S-p", "N-p")
-    assert c.post("/api/auth/sso/signup", {"requested_weekday": 4}).status_code == 201
+    assert c.post("/api/auth/sso/signup", {"requested_weekday": 4, "phone": "050-7654321"}).status_code == 201
     forgot("another.person@x.test")
     assert sent(capture) == []  # no password, so no reset email
 
@@ -504,7 +504,7 @@ def test_sso_registration_for_an_existing_address_creates_nothing(world, clock, 
     clock.set(at("2026-10-12", "21:00"))
     before = db.query(User).count()
     c, _ = _start_sso(monkeypatch, "779", "thu.youth@x.test", "S-e", "N-e")
-    r = c.post("/api/auth/sso/signup", {"requested_weekday": 1})
+    r = c.post("/api/auth/sso/signup", {"requested_weekday": 1, "phone": "050-7654321"})
     assert r.status_code == 201 and r.json() == {"status": "pending"}  # same answer, nothing revealed
     assert db.query(User).count() == before
     assert db.scalar(select(ExternalIdentity.id).where(ExternalIdentity.subject == "779")) is None
@@ -513,4 +513,12 @@ def test_sso_registration_for_an_existing_address_creates_nothing(world, clock, 
 def test_sso_signup_without_a_draft_is_refused(world, clock, google_on):
     clock.set(at("2026-10-12", "21:00"))
     assert Client().get("/api/auth/sso/signup").status_code == 404
-    assert Client().post("/api/auth/sso/signup", {"requested_weekday": 1}).status_code == 400
+    assert Client().post("/api/auth/sso/signup", {"requested_weekday": 1, "phone": "050-7654321"}).status_code == 400
+
+
+def test_sso_registration_needs_a_phone_number(world, clock, google_on, monkeypatch, db):
+    clock.set(at("2026-10-12", "21:00"))
+    c, _ = _start_sso(monkeypatch, "780", "no.phone@x.test", "S-f", "N-f")
+    assert c.post("/api/auth/sso/signup", {"requested_weekday": 3}).status_code == 422
+    assert c.post("/api/auth/sso/signup", {"requested_weekday": 3, "phone": "  "}).status_code == 422
+    assert db.scalar(select(User.id).where(User.email == "no.phone@x.test")) is None

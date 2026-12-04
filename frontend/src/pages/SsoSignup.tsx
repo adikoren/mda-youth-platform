@@ -24,8 +24,9 @@ export function SsoSignup() {
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (weekday === "") { setError("בחרו יום"); return; }
+    if (phone.trim().length < 7) { setError("נא להזין מספר טלפון"); return; }
     try {
-      await api.post("/api/auth/sso/signup", { requested_weekday: Number(weekday), phone: phone || null });
+      await api.post("/api/auth/sso/signup", { requested_weekday: Number(weekday), phone: phone.trim() });
       await refresh();
       nav("/pending", { replace: true });
     } catch (err) {
@@ -52,8 +53,8 @@ export function SsoSignup() {
             </select>
           </label>
           <label className="field">
-            טלפון (לא חובה)
-            <input type="tel" dir="ltr" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            טלפון
+            <input type="tel" dir="ltr" value={phone} required minLength={7} maxLength={32} onChange={(e) => setPhone(e.target.value)} />
           </label>
           <div className="muted">החשבון ייפתח לאחר אישור מנהל. היום והתפקיד ייקבעו בעת האישור.</div>
           {error && <div className="error" role="alert">{error}</div>}
