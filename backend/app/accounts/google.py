@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
 import httpx
+from google.auth import exceptions as google_exceptions
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
 from sqlalchemy import select, update
@@ -84,6 +85,9 @@ def verify_id_token(raw: str) -> dict:
         claims = google_id_token.verify_oauth2_token(raw, google_requests.Request(), get_settings().google_client_id)
     except ValueError:
         raise GoogleError("invalid_token") from None
+    except google_exceptions.GoogleAuthError:
+        # Google's certificates could not be fetched (transport error): report it, do not crash the callback.
+        raise GoogleError("provider_unavailable") from None
     if claims.get("iss") not in ISSUERS:
         raise GoogleError("invalid_token")
     return claims
@@ -134,10 +138,9 @@ def complete(db: Session, code: str, state: str, now: datetime) -> Outcome:
         return Outcome(purpose="link", user=owner)
 
     if linked is None:
-        # Not linked: no account is created and no account is linked by email. The person must use the usual path.
-        if db.scalar(select(User.id).where(User.email == email)) is not None:
-            raise GoogleError("not_linked")
-        raise GoogleError("no_account")
+        # Not linked: no account is created and no account is linked by email. One reason for every case, so the
+        # answer never shows whether an account with this address exists.
+        raise GoogleError("not_linked")
     user = db.get(User, linked.user_id)
     if user is None or user.status == "inactive":
         raise GoogleError("account_inactive")

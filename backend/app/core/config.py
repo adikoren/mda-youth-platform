@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     email_from_address: str = ""  # on the verified sending domain, e.g. notifications@youthrishon.com
     email_from_name: str = "נוער מדא"
     email_capture_dir: str = ""
+    # Capture writes live reset links to disk. It only works when this is switched on (local development and e2e).
+    email_capture_allowed: bool = False
     public_base_url: str = ""  # the trusted address of the app, e.g. http://localhost:5173 or https://host
     reset_token_minutes: int = 60
 

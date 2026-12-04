@@ -22,6 +22,7 @@ def capture(tmp_path, monkeypatch):
     s = get_settings()
     monkeypatch.setattr(s, "email_mode", "capture")
     monkeypatch.setattr(s, "email_capture_dir", str(tmp_path))
+    monkeypatch.setattr(s, "email_capture_allowed", True)
     monkeypatch.setattr(s, "public_base_url", "http://localhost:5173")
     reset_ip_limiter.clear()
     reset_email_limiter.clear()
@@ -62,7 +63,7 @@ def test_a_reset_link_is_not_sent_when_email_is_not_configured(world, clock, cap
     monkeypatch.setattr(get_settings(), "email_mode", "off")
     r = forgot("thu.youth@x.test")
     assert r.status_code == 200 and r.json() == {"message": reset.NEUTRAL_MESSAGE}
-    assert db.query(PasswordReset).count() == 0  # the unsent link is discarded, not left valid
+    assert db.query(PasswordReset).filter(PasswordReset.used_at.is_(None)).count() == 0  # the unsent link is revoked, not left valid
 
 
 def test_the_link_uses_only_the_configured_base_address(world, clock, capture, monkeypatch):
@@ -80,13 +81,13 @@ def test_token_resets_once_then_is_used_and_sessions_are_revoked(world, clock, c
     forgot("thu.youth@x.test")
     token = token_from(capture)
     assert db.scalar(select(PasswordReset.token_hash).where(PasswordReset.token_hash == token_hash(token)))
-    assert Client().get(f"/api/auth/password/token-status?token={token}").json() == {"status": "valid"}
+    assert Client().post("/api/auth/password/token-status", {"token": token}).json() == {"status": "valid"}
 
     ok = Client().post("/api/auth/password/reset", {"token": token, "password": NEW_PASSWORD})
     assert ok.status_code == 200 and ok.json() == {"status": "ok"}
     again = Client().post("/api/auth/password/reset", {"token": token, "password": "another-pass-789"})
     assert again.status_code == 400 and again.json()["code"] == "reset_used"
-    assert Client().get(f"/api/auth/password/token-status?token={token}").json() == {"status": "used"}
+    assert Client().post("/api/auth/password/token-status", {"token": token}).json() == {"status": "used"}
     # The earlier session is gone; the new password works; the old one does not.
     assert before.get("/api/auth/me").status_code == 401
     assert Client().post("/api/auth/login", {"email": "thu.youth@x.test", "password": NEW_PASSWORD}).status_code == 200
@@ -122,8 +123,8 @@ def test_a_second_request_replaces_the_first_link(world, clock, capture):
     first = token_from(capture)
     forgot("thu.youth@x.test")
     second = token_from(capture)
-    assert Client().get(f"/api/auth/password/token-status?token={first}").json() == {"status": "used"}
-    assert Client().get(f"/api/auth/password/token-status?token={second}").json() == {"status": "valid"}
+    assert Client().post("/api/auth/password/token-status", {"token": first}).json() == {"status": "used"}
+    assert Client().post("/api/auth/password/token-status", {"token": second}).json() == {"status": "valid"}
 
 
 def test_only_hashes_of_tokens_are_stored(world, clock, capture, db):
@@ -248,7 +249,7 @@ def test_an_unknown_google_identity_gets_no_account(world, clock, google_on, mon
     monkeypatch.setattr(google, "exchange_code", lambda code: "raw")
     monkeypatch.setattr(google, "verify_id_token", lambda raw: claims("555", "stranger@x.test", "N-n"))
     r = callback("c3", "S-n")
-    assert "reason=no_account" in r.headers["location"]
+    assert "reason=not_linked" in r.headers["location"]
     assert db.query(User).count() == before  # the existing signup and approval process still applies
 
 
@@ -445,7 +446,7 @@ def test_resend_outage_answers_neutrally_and_leaves_no_usable_link(world, clock,
     monkeypatch.setattr(resend_on.httpx, "post", down)
     r = forgot("thu.youth@x.test")
     assert r.status_code == 200 and r.json() == {"message": reset.NEUTRAL_MESSAGE}
-    assert db.query(PasswordReset).count() == 0
+    assert db.query(PasswordReset).filter(PasswordReset.used_at.is_(None)).count() == 0
 
 
 def test_resend_key_never_reaches_the_url_or_the_logs(world, clock, resend_on, monkeypatch, caplog):

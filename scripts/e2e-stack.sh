@@ -46,7 +46,7 @@ case "${1:-up}" in
       echo "test admin ready: $MDA_ADMIN_EMAIL"
     fi
     # Test email is captured to a folder (never sent). The reset link points at the e2e web address.
-    (cd "$ROOT/backend" && MDA_EMAIL_MODE=capture MDA_EMAIL_CAPTURE_DIR="$DATA/e2e-outbox" MDA_PUBLIC_BASE_URL="http://localhost:5174" \
+    (cd "$ROOT/backend" && MDA_EMAIL_MODE=capture MDA_EMAIL_CAPTURE_ALLOWED=true MDA_EMAIL_CAPTURE_DIR="$DATA/e2e-outbox" MDA_PUBLIC_BASE_URL="http://localhost:5174" \
       nohup "$PY/uvicorn" app.main:app --port 8001 > "$DATA/e2e-api.log" 2>&1 & echo $! >> "$PIDS")
     (cd "$ROOT/frontend" && MDA_API_URL="http://127.0.0.1:8001" nohup npx vite --port 5174 --strictPort > "$DATA/e2e-web.log" 2>&1 & echo $! >> "$PIDS")
     # Wait until both servers answer, so the first test never races a booting API (Vite proxy ECONNREFUSED).

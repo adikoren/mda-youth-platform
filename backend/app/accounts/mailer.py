@@ -66,6 +66,8 @@ def send(to: str, subject: str, text: str, html: str) -> SendResult:
         log.info("resend queued message id=%s (queued is not delivered)", message_id)
         return SendResult(mode="resend", status="accepted")
     if s.email_mode == "capture":
+        if not s.email_capture_allowed:
+            raise MailNotConfigured("capture mode needs MDA_EMAIL_CAPTURE_ALLOWED=true (local and e2e only)")
         folder = Path(s.email_capture_dir or Path.home() / "mda-local-data" / "outbox")
         folder.mkdir(parents=True, exist_ok=True)
         item = {"to": to, "subject": subject, "text": text, "html": html, "at": datetime.now().isoformat()}
