@@ -282,7 +282,7 @@ Date: 2026-10-12 (milestones A, B and C; D-27 decided, D-43–D-45 added the sam
 
 - **D-82 Database backup policy** (2026-10-24, confirmed by Adi). A full database backup every day at midnight (Asia/Jerusalem, assumed for the platform's local time), kept for 30 days. Scope: the PostgreSQL database. Not yet built: the backup job itself, its storage location, restore testing, and the hosting it runs on (no hosting is chosen yet). Backup frequency and retention answer the backup part of register item 12.
 
-- **D-83 Hosting choice: lowest cost** (2026-10-24, confirmed by Adi). Application, PostgreSQL and configuration on one Hetzner Cloud server (2 vCPU / 4 GB class; exact plan to confirm in the Hetzner console; official page shows from € 5.99 per month excl. VAT). Daily midnight database backups (D-82) to Backblaze B2 (official: $6.95/TB/month, first 10 GB free). Open: the server location (Hetzner has no Israel site on its published list; check data-residency needs for volunteer personal data), and the backup job is not built yet. No paid resource is created until Adi approves the account and plan.
+- **D-83 Hosting choice: lowest cost** (2026-10-24, confirmed by Adi; **superseded by D-87**). Application, PostgreSQL and configuration on one Hetzner Cloud server (2 vCPU / 4 GB class; exact plan to confirm in the Hetzner console; official page shows from € 5.99 per month excl. VAT). Daily midnight database backups (D-82) to Backblaze B2 (official: $6.95/TB/month, first 10 GB free). Open: the server location (Hetzner has no Israel site on its published list; check data-residency needs for volunteer personal data), and the backup job is not built yet. No paid resource is created until Adi approves the account and plan.
 
 - **D-84 Password reset and Google sign-in** (2026-10-29). Password reset: "שכחתי סיסמה" on the login screen. The request answers the same neutral message whatever the address is. Links carry a random token; only its hash is stored; one hour; single use with an atomic update; a new request replaces older links; success revokes all sessions and does not sign in. A reset changes neither status, roles nor approval. Links are built only from MDA_PUBLIC_BASE_URL. Email: Brevo transactional API (BREVO_API_KEY, MDA_EMAIL_FROM_ADDRESS, MDA_EMAIL_FROM_NAME); MDA_EMAIL_MODE capture for local development, off by default, never silently used live; "accepted" is reported as accepted, not delivered. Google sign-in: OpenID Connect authorization code flow with openid, email and profile only; state and nonce are single-use and stored hashed; the id token is verified (signature, issuer, audience, expiry, verified email, nonce); identities are keyed by Google's sub. An existing account is linked only from its own profile after the password is entered again, never by email alone; an unknown identity gets no account. Apple is deferred. Setup: docs/AUTH_SETUP.md. Tests: tests/test_password_reset_google.py; e2e: frontend/e2e/password-reset.spec.ts.
 - **D-90 Email provider: Resend only** (2026-12-04). Supersedes the email-provider parts of D-84. Password reset mail goes only through Resend's HTTPS API from youthrishon.com. Mailjet, Brevo and Gmail sending are removed from the code and the environment. MDA_EMAIL_MODE is resend (live), capture (local and e2e) or off. Resend refuses to send without its key and sender address. "Accepted" is reported as accepted, never as delivered. Google sign-in is unchanged and does not send mail.
@@ -292,3 +292,32 @@ Date: 2026-10-12 (milestones A, B and C; D-27 decided, D-43–D-45 added the sam
 - **D:** PWA manifest and service worker, a real Web Push provider and an iPhone/Android trial, password recovery, a holiday data source, photos, backup/restore, deployment.
 - A learning-tools entry button. (Duplicate rides: see D-43.)
 - Generic admin editing of every table. Admin currently edits users, roles, levels, days, templates, any schedule (through the board) and any journal (through the journal API).
+
+- **D-85 Automatic opening of registration dates** (2026-11-28). Cause: dates were created only by the Admin "generate dates" action or the CLI, and the worker only announced dates that already existed. Without a manual run, nothing opened. The local start script also never started the worker.
+  - **Rule:** the background worker creates, on every pass, each missing activity date whose registration window computed from the *current* weekday template contains the current time (`opens_at <= now < closes_at`, Asia/Jerusalem wall clock, DST-safe). The configured templates are the only schedule; there is no fixed "next N days" rule.
+  - **Bounds:** candidates are today + min(close offset) through today + max(open offset), at most 15 dates; a brute-force test shows no due date is missed.
+  - **What gets created:** the normal `create_day` service with the approved default shift types (D-67: evening only). Morning and reinforcement are never added or opened automatically.
+  - **What is never touched:** existing dates (saved timing including manual overrides, kind, shifts, registrations, schedules). A date created in advance therefore keeps its own timing.
+  - **Catch-up after downtime:** dates whose window is still open are created. Dates whose window already closed, and past dates (including those removed by retention), are never backfilled. The existing "registration opened" announcement still covers only openings in the last 2 days, so a long outage creates the date without a late announcement.
+  - **Order and safety:** creation runs first in each pass, before reminders, so new dates are announced by the existing deduplicated logic. A transaction-scoped advisory lock serialises concurrent passes, and each date is created in a savepoint (unique station/date).
+  - **Failures and timing:** a failure is logged and the rest of the pass continues. The pass runs on worker start and then every `MDA_WORKER_POLL_SECONDS` (default 30, allowed 5–60).
+  - **Audit and logs:** each creation is audited (`day_auto_create`) and logged (date, weekday, kind, window; no personal data).
+  - **Publication** stays manual.
+  - **Running it:** `scripts/local-dev.sh` now starts and stops the worker. On the production Droplet, `deploy/droplet/install-worker.sh` installs `mda-worker.service` (Restart=always), derived from `mda-api` (D-87).
+  - Tests: `tests/test_auto_open.py`.
+
+- **D-86 Saturday morning is created automatically** (2026-11-28, Adi's decision). Supersedes the "evening only" default of D-67 for automatically created Saturdays (D-85).
+  - When the worker creates a Saturday, it creates both morning and evening. Saturday morning is open for registration by the existing rule (D-46).
+  - Sunday–Friday automatic dates stay evening only; holiday mornings remain a manager action.
+  - Unchanged:
+    - A Saturday that already exists, even one with no morning shift, is never modified.
+    - Manually created dates (Admin "generate dates", the manager date setup) keep their own selection.
+  - Tests: `tests/test_auto_open.py`.
+
+- **D-87 Production runs on the existing DigitalOcean Droplet** (2026-11-28, Adi). Supersedes D-83 (Hetzner) and the App Platform plan in `.do/app.yaml`, which is kept for reference only.
+  - Target: https://188-166-161-195.sslip.io (Droplet 188.166.161.195). Caddy provides HTTPS and the static frontend; the API runs as the systemd service `mda-api`; settings live in `/etc/mda/env`. No new server and no provider move.
+  - The worker runs as a systemd service `mda-worker`, installed by `deploy/droplet/install-worker.sh` from the `mda-api` unit.
+  - `scripts/droplet-audit.sh` is a read-only server check.
+  - Open items are listed in `docs/DEPLOYMENT.md` ("Missing or unverified").
+  - Backups (D-82): the destination is now to be chosen within DigitalOcean (Droplet backups and/or a `pg_dump` to Spaces); Backblaze B2 was part of the Hetzner choice.
+
