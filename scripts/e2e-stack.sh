@@ -49,6 +49,15 @@ case "${1:-up}" in
     (cd "$ROOT/backend" && MDA_EMAIL_MODE=capture MDA_EMAIL_CAPTURE_DIR="$DATA/e2e-outbox" MDA_PUBLIC_BASE_URL="http://localhost:5174" \
       nohup "$PY/uvicorn" app.main:app --port 8001 > "$DATA/e2e-api.log" 2>&1 & echo $! >> "$PIDS")
     (cd "$ROOT/frontend" && MDA_API_URL="http://127.0.0.1:8001" nohup npx vite --port 5174 --strictPort > "$DATA/e2e-web.log" 2>&1 & echo $! >> "$PIDS")
+    # Wait until both servers answer, so the first test never races a booting API (Vite proxy ECONNREFUSED).
+    for i in $(seq 1 90); do
+      api_ok=$(curl -s -m 2 -o /dev/null -w "%{http_code}" http://127.0.0.1:8001/api/health || true)
+      # localhost, not 127.0.0.1: Vite binds the name localhost, which can be IPv6-only on macOS.
+      web_ok=$(curl -s -m 2 -o /dev/null -w "%{http_code}" http://localhost:5174/ || true)
+      if [ "$api_ok" = "200" ] && [ "$web_ok" = "200" ]; then break; fi
+      if [ "$i" = "90" ]; then echo "e2e stack not ready: api=$api_ok web=$web_ok (see $DATA/e2e-api.log, $DATA/e2e-web.log)" >&2; exit 1; fi
+      sleep 1
+    done
     echo "e2e stack: database $DB, api http://127.0.0.1:8001, web http://localhost:5174"
     ;;
   down)

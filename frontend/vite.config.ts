@@ -8,6 +8,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: { "/api": { target: process.env.MDA_API_URL ?? "http://127.0.0.1:8000", changeOrigin: false } },
+    // Playwright writes its report and traces under frontend/. A change there must not reload open pages during an e2e run.
+    watch: { ignored: ["**/e2e-report/**", "**/test-results/**"] },
   },
   // `npm run preview` serves the production build (with the service worker) on the same origin.
   preview: {

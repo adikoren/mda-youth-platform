@@ -1,6 +1,7 @@
 // Requirements §4 (registration cycle), §5 (scheduling and publication), §12 (drafts are never exposed; a target
 // time alone does not publish). Cross-day invitation: the volunteer from another day must confirm it.
 import { expect, test } from "@playwright/test";
+import { dateTexts, upcomingDate } from "./db";
 import { ACCOUNTS, login, openNextThursdayBoard } from "./helpers";
 
 // Shared state (invitations, publication): these run once, on the phone project.
@@ -9,7 +10,8 @@ test.beforeEach(async ({}, testInfo) => {
 });
 
 test("a personal invitation for another day is shown to the invitee and can be confirmed", async ({ page, browser }) => {
-  // Day Manager of Thursday invites a Monday volunteer to Thursday.
+  // Day Manager of Thursday invites a Monday volunteer to Thursday (the nearest Thursday, as openNextThursdayBoard picks).
+  const { long, dayMonth } = dateTexts(upcomingDate(4));
   await login(page, ACCOUNTS.thuManager);
   await page.goto("/manage/day/4/volunteers");
   // The invitation control lives on the board of a Thursday day; open the nearest one from the schedule list.
@@ -22,9 +24,9 @@ test("a personal invitation for another day is shown to the invitee and can be c
   const invitee = await browser.newContext();
   const ip = await invitee.newPage();
   await login(ip, ACCOUNTS.monVolunteer);
-  await expect(ip.getByText("הוזמנת להירשם ליום נוסף · 29.10.2026")).toBeVisible();
+  await expect(ip.getByText(`הוזמנת להירשם ליום נוסף · ${long}`)).toBeVisible();
   // The Thursday window has not opened yet, so there is no registration control for that date.
-  await expect(ip.getByRole("link", { name: /להרשמה למשמרת.*29\.10/ })).toHaveCount(0);
+  await expect(ip.getByRole("link", { name: new RegExp(`להרשמה למשמרת.*${dayMonth.replace(".", "\\.")}`) })).toHaveCount(0);
   await invitee.close();
 });
 
