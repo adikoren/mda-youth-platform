@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     session_idle_days: int = 30
     # Avoid a DB write on every request: refresh last_activity_at at most this often.
     session_touch_minutes: int = 5
+    # Remember Me (checked by default). Checked: up to 30 days from sign-in, idle timeout the same.
+    # Unchecked: a shorter session, ending 12 hours after sign-in or after 12 hours without activity.
+    session_remember_days: int = 30
+    session_short_hours: int = 12
     cookie_secure: bool = False  # MUST be true behind HTTPS in any shared deployment
     session_cookie_name: str = "mda_session"
     csrf_cookie_name: str = "mda_csrf"
