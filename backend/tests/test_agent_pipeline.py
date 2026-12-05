@@ -1,4 +1,4 @@
-"""RETIRED LLM flow (kind "full", D-87/D-89; retired by D-92): the boarding-order call and the crews call, their
+"""RETIRED LLM flow (kind "full", D-101/D-89; retired by D-92): the boarding-order call and the crews call, their
 code checks and retries, and the request sent to Claude. The approved flow is code-only (tests/test_agent_fill.py);
 these tests keep the retained modules (llm.py, pipeline.py, graph.py) honest until they are deleted. The model is a fake that answers
 from the same JSON the real model gets; one test checks the Anthropic request shape without sending it."""
@@ -25,7 +25,7 @@ UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 class FakeLLM:
     """Answers like a sensible model: trainees by days since last shift, the first evening ambulance gets the
-    mentor and the youth volunteer (trainees come from the boarding order, D-90). `bad` holds wrong answers to return first, per call kind."""
+    mentor and the youth volunteer (trainees come from the boarding order, D-102). `bad` holds wrong answers to return first, per call kind."""
 
     model = "fake-model"
 

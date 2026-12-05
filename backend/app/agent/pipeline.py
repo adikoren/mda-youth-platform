@@ -3,7 +3,7 @@
 
 3. boarding order: rank the date's evening/reinforcement trainee candidates, a reason per trainee; check_order
    requires exactly those trainees, each once, each with a reason.
-4. crews: seats per ambulance (no trainees in evening/reinforcement: D-88/D-90 seats them from the boarding
+4. crews: seats per ambulance (no trainees in evening/reinforcement: D-88/D-102 seats them from the boarding
    order) and the final boarding order, checked by validate_proposal (Step 5).
 
 The model sees only the Step 1 payload (short ids, no names) and the manager's circumstances for this run, which

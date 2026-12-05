@@ -35,7 +35,7 @@ class DayCandidates:
 
 
 def require_agent_access(actor: Actor, day: ActivityDay) -> None:
-    """Agent data and actions: the date's managers and admins. Other managers 403, anyone else 404 (D-85)."""
+    """Agent data and actions: the date's managers and admins. Other managers 403, anyone else 404 (D-99)."""
     if not manages_day(actor, day):
         raise forbidden() if actor.is_youth_manager or actor.is_day_manager else not_found()
 

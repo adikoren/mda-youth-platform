@@ -43,7 +43,7 @@ def start_proposal(db: Session, actor: Actor, day_id: uuid.UUID, instructions: s
         parent_id=parent.id if parent else None, revision=(parent.revision + 1) if parent else 1)
     db.add(proposal)
     db.flush()
-    # Minimized metadata only: never the circumstances or feedback text (D-85).
+    # Minimized metadata only: never the circumstances or feedback text (D-99).
     record(db, actor_id=actor.user_id, action="proposal_start", object_type="activity_day", object_id=day.id,
            now=now, meta={"proposal": str(proposal.id), "kind": kind, "revision": proposal.revision,
                           "parent": str(parent.id) if parent else None, "locks": len(locks or [])})
@@ -160,7 +160,7 @@ run_fill = run_build  # kept name
 
 
 def run_proposal(db: Session, proposal_id: uuid.UUID, llm: LLM, now: datetime) -> ScheduleProposal:
-    """Retired LLM flow (kind "full", D-87/D-89). Not reachable from the API or the worker since D-92."""
+    """Retired LLM flow (kind "full", D-101/D-89). Not reachable from the API or the worker since D-92."""
     """Build and validate the proposal as the manager who asked (their scope, their view), through the LangGraph
     flow (app/agent/graph.py)."""
     proposal = db.get(ScheduleProposal, proposal_id)

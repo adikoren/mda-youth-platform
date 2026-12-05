@@ -8,7 +8,7 @@ by the model. Pure functions over the Step 1 payload (short ids) and a proposal 
 
 Trainees are never seated in the evening or reinforcement shift by the proposal: apply rebuilds those seats from
 the boarding order (D-88), so the model places mentors and youth volunteers there and the order decides the
-trainees (D-90). boarding_seats previews that rebuild, so the manager sees the seats apply will produce.
+trainees (D-102). boarding_seats previews that rebuild, so the manager sees the seats apply will produce.
 
 Hard errors send the proposal back to the model (at most MAX_ATTEMPTS tries, in app/agent/graph.py) and
 block apply. Soft warnings are shown to the manager and never block. The draft services check the hard rules

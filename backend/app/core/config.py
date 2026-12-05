@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,7 +34,8 @@ class Settings(BaseSettings):
     # Notification channel. "none" = no phone provider connected; messages are marked
     # "simulated" and only shown in-app. Never reported as delivered.
     push_channel: str = "none"
-    worker_poll_seconds: int = 30
+    # Delay between worker passes. Bounded so dates open within about a minute of their configured time (D-85).
+    worker_poll_seconds: int = Field(default=30, ge=5, le=60)
 
     # Web Push (VAPID). The private key lives outside Git and outside temporary folders; only the public key
     # is exposed to the browser. Empty = Web Push not configured (the test action then says so).
@@ -43,18 +44,16 @@ class Settings(BaseSettings):
     vapid_subject: str = "mailto:admin@example.com"  # contact for the push services; must be a real-looking domain (not *.test)
     push_test_interval_seconds: int = 30
 
-    # Email (password reset). "gmail" sends through the Gmail API over HTTPS, as the dedicated Gmail account, using
-    # OAuth (gmail.send scope) and a refresh token. "capture" writes each message to a local folder for development;
-    # it must never be used live. "off" sends nothing; requests are still answered neutrally.
-    email_mode: str = "off"  # "mailjet" for live use, "gmail" (Gmail API), "capture" (local), "off"
-    mailjet_api_key: str = ""
-    mailjet_api_secret: str = ""
-    gmail_client_id: str = ""
-    gmail_client_secret: str = ""
-    gmail_refresh_token: str = ""
-    email_from_address: str = ""  # must be the Gmail account that the refresh token was issued for
+    # Email (password reset). "resend" is the only live provider: Resend's HTTPS API, sending from the verified domain.
+    # "capture" writes each message to a local folder for development and the e2e stack; it must never be used live.
+    # "off" sends nothing; requests are still answered neutrally.
+    email_mode: str = "off"  # "resend" for live use, "capture" (local), "off"
+    resend_api_key: str = ""  # Resend key with sending access only; never logged or returned
+    email_from_address: str = ""  # on the verified sending domain, e.g. notifications@youthrishon.com
     email_from_name: str = "נוער מדא"
     email_capture_dir: str = ""
+    # Capture writes live reset links to disk. It only works when this is switched on (local development and e2e).
+    email_capture_allowed: bool = False
     public_base_url: str = ""  # the trusted address of the app, e.g. http://localhost:5173 or https://host
     reset_token_minutes: int = 60
 
@@ -69,6 +68,8 @@ class Settings(BaseSettings):
     google_client_id: str = ""
     google_client_secret: str = ""
     oauth_state_minutes: int = 10
+    # A Google registration waits this long for the weekday and phone before it must start again.
+    sso_draft_minutes: int = 15
 
     @field_validator("database_url", "test_database_url")
     @classmethod

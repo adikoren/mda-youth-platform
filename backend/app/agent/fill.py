@@ -675,7 +675,7 @@ def mentor_warnings_after(state: DayState, shift: Shift, crews: list[dict]) -> l
 
 
 def people_facts(db: Session, actor: Actor, day: ActivityDay, state: DayState, now: datetime) -> dict:
-    """Facts the manager sees next to each name (reusing the Step 1 candidate facts, D-85)."""
+    """Facts the manager sees next to each name (reusing the Step 1 candidate facts, D-99)."""
     facts = get_day_candidates(db, actor, day.id, now)
     by_uid = {str(uid): facts.payload["people"][sid] for sid, uid in facts.ids.items()}
     source, arrival = {}, {}

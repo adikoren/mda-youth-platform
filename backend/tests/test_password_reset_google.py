@@ -3,13 +3,14 @@
 Automated tests never send real email: the capture mode writes to a temporary folder, and Google is replaced by
 fixed responses (its token exchange and signature check are mocked here; the real calls are checked by hand)."""
 import json
+import itertools
 import types
 
 import pytest
 from sqlalchemy import select
 
 from app.accounts import google, reset
-from app.accounts.models import AuthSession, ExternalIdentity, OAuthState, PasswordReset, User
+from app.accounts.models import AuthSession, ExternalIdentity, OAuthState, PasswordReset, SsoSignup, User
 from app.accounts.security import reset_email_limiter, reset_ip_limiter, token_hash
 from app.core.config import get_settings
 from tests.conftest import PASSWORD, Client, at
@@ -22,6 +23,7 @@ def capture(tmp_path, monkeypatch):
     s = get_settings()
     monkeypatch.setattr(s, "email_mode", "capture")
     monkeypatch.setattr(s, "email_capture_dir", str(tmp_path))
+    monkeypatch.setattr(s, "email_capture_allowed", True)
     monkeypatch.setattr(s, "public_base_url", "http://localhost:5173")
     reset_ip_limiter.clear()
     reset_email_limiter.clear()
@@ -62,7 +64,7 @@ def test_a_reset_link_is_not_sent_when_email_is_not_configured(world, clock, cap
     monkeypatch.setattr(get_settings(), "email_mode", "off")
     r = forgot("thu.youth@x.test")
     assert r.status_code == 200 and r.json() == {"message": reset.NEUTRAL_MESSAGE}
-    assert db.query(PasswordReset).count() == 0  # the unsent link is discarded, not left valid
+    assert db.query(PasswordReset).filter(PasswordReset.used_at.is_(None)).count() == 0  # the unsent link is revoked, not left valid
 
 
 def test_the_link_uses_only_the_configured_base_address(world, clock, capture, monkeypatch):
@@ -80,13 +82,13 @@ def test_token_resets_once_then_is_used_and_sessions_are_revoked(world, clock, c
     forgot("thu.youth@x.test")
     token = token_from(capture)
     assert db.scalar(select(PasswordReset.token_hash).where(PasswordReset.token_hash == token_hash(token)))
-    assert Client().get(f"/api/auth/password/token-status?token={token}").json() == {"status": "valid"}
+    assert Client().post("/api/auth/password/token-status", {"token": token}).json() == {"status": "valid"}
 
     ok = Client().post("/api/auth/password/reset", {"token": token, "password": NEW_PASSWORD})
     assert ok.status_code == 200 and ok.json() == {"status": "ok"}
     again = Client().post("/api/auth/password/reset", {"token": token, "password": "another-pass-789"})
     assert again.status_code == 400 and again.json()["code"] == "reset_used"
-    assert Client().get(f"/api/auth/password/token-status?token={token}").json() == {"status": "used"}
+    assert Client().post("/api/auth/password/token-status", {"token": token}).json() == {"status": "used"}
     # The earlier session is gone; the new password works; the old one does not.
     assert before.get("/api/auth/me").status_code == 401
     assert Client().post("/api/auth/login", {"email": "thu.youth@x.test", "password": NEW_PASSWORD}).status_code == 200
@@ -122,8 +124,8 @@ def test_a_second_request_replaces_the_first_link(world, clock, capture):
     first = token_from(capture)
     forgot("thu.youth@x.test")
     second = token_from(capture)
-    assert Client().get(f"/api/auth/password/token-status?token={first}").json() == {"status": "used"}
-    assert Client().get(f"/api/auth/password/token-status?token={second}").json() == {"status": "valid"}
+    assert Client().post("/api/auth/password/token-status", {"token": first}).json() == {"status": "used"}
+    assert Client().post("/api/auth/password/token-status", {"token": second}).json() == {"status": "valid"}
 
 
 def test_only_hashes_of_tokens_are_stored(world, clock, capture, db):
@@ -183,9 +185,14 @@ def google_on(monkeypatch):
     return s
 
 
+_DRAFT_TOKENS = (f"draft-token-{n}-for-tests" for n in itertools.count(1))
+
+
 def fixed_states(monkeypatch, values):
     """Fixed state and nonce values for the Google module only (session tokens elsewhere stay random)."""
-    seq = iter(values)
+    # After the given values, every SSO registration draft gets its own value. The counter is shared by all calls, so
+    # two sign-ins in one test never produce the same draft token.
+    seq = itertools.chain(values, _DRAFT_TOKENS)
     fake = types.SimpleNamespace(token_urlsafe=lambda n: next(seq))
     monkeypatch.setattr(google, "secrets", fake)
 
@@ -229,18 +236,22 @@ def test_linked_google_identity_signs_in(world, clock, google_on, monkeypatch, d
 
 
 def test_a_matching_email_alone_never_links_or_signs_in(world, clock, google_on, monkeypatch, db):
+    # A new Google identity with the address of an existing account: no link, no session, no registration draft and
+    # no new registration. The answer says what to do: sign in with the password, then link Google from the profile.
     clock.set(at("2026-10-12", "21:00"))
     fixed_states(monkeypatch, ["S-x", "N-x"])
     Client().get("/api/auth/google/start", follow_redirects=False)
     monkeypatch.setattr(google, "exchange_code", lambda code: "raw")
     monkeypatch.setattr(google, "verify_id_token", lambda raw: claims("999", "thu.youth@x.test", "N-x"))
     r = callback("c2", "S-x")
-    assert "reason=not_linked" in r.headers["location"]
+    assert "reason=existing_account" in r.headers["location"]
+    assert "/signup/google" not in r.headers["location"]
     assert db.scalar(select(ExternalIdentity.id).where(ExternalIdentity.subject == "999")) is None
+    assert db.scalar(select(SsoSignup.id).where(SsoSignup.subject == "999")) is None
     assert "mda_session" not in r.headers.get("set-cookie", "")
 
 
-def test_an_unknown_google_identity_gets_no_account(world, clock, google_on, monkeypatch, db):
+def test_an_unknown_google_identity_waits_for_the_weekday_choice(world, clock, google_on, monkeypatch, db):
     clock.set(at("2026-10-12", "21:00"))
     before = db.query(User).count()
     fixed_states(monkeypatch, ["S-n", "N-n"])
@@ -248,8 +259,8 @@ def test_an_unknown_google_identity_gets_no_account(world, clock, google_on, mon
     monkeypatch.setattr(google, "exchange_code", lambda code: "raw")
     monkeypatch.setattr(google, "verify_id_token", lambda raw: claims("555", "stranger@x.test", "N-n"))
     r = callback("c3", "S-n")
-    assert "reason=no_account" in r.headers["location"]
-    assert db.query(User).count() == before  # the existing signup and approval process still applies
+    assert "/signup/google" in r.headers["location"]
+    assert db.query(User).count() == before  # the account is created only after the weekday is chosen
 
 
 def test_unverified_google_email_is_refused(world, clock, google_on, monkeypatch, db):
@@ -334,137 +345,34 @@ def test_provider_errors_fail_safely(world, clock, google_on, monkeypatch):
     assert "reason=provider_unavailable" in callback("c10", "S-p").headers["location"]
 
 
-# ---------- Gmail API: accepted is not delivered; outages and refusals stay safe ----------
+# ---------- Resend (live route): queued is not delivered; refusals and outages stay safe ----------
 
-GMAIL_CLIENT_SECRET = "not-a-real-client-secret"
-GMAIL_REFRESH_TOKEN = "not-a-real-refresh-token"
-
-
-@pytest.fixture
-def gmail_on(monkeypatch):
-    from app.accounts import mailer
-    s = get_settings()
-    monkeypatch.setattr(s, "email_mode", "gmail")
-    monkeypatch.setattr(s, "gmail_client_id", "test-client.apps.googleusercontent.com")
-    monkeypatch.setattr(s, "gmail_client_secret", GMAIL_CLIENT_SECRET)
-    monkeypatch.setattr(s, "gmail_refresh_token", GMAIL_REFRESH_TOKEN)
-    monkeypatch.setattr(s, "email_from_address", "mda.youth.test@gmail.com")
-    mailer._token_cache.update(value="", expires_at=0.0)
-    return mailer
-
-
-def fake_gmail(monkeypatch, mailer, send_status=200, token_status=200, token_error=None):
-    """Replaces the two Google calls. Returns the list of requests that reached the fake."""
-    seen = []
-
-    class Resp:
-        def __init__(self, status, body):
-            self.status_code = status
-            self._body = body
-
-        def json(self):
-            return self._body
-
-    def post(url, **kw):
-        seen.append((url, kw))
-        if token_error is not None:
-            raise token_error
-        if url == mailer.GOOGLE_TOKEN_URL:
-            return Resp(token_status, {"access_token": "not-a-real-access-token", "expires_in": 3600})
-        return Resp(send_status, {"id": "msg-1", "threadId": "thread-1"})
-
-    monkeypatch.setattr(mailer.httpx, "post", post)
-    return seen
-
-
-def test_gmail_accepted_is_reported_as_accepted_not_delivered(world, clock, gmail_on, monkeypatch, db):
-    seen = fake_gmail(monkeypatch, gmail_on)
-    clock.set(at("2026-10-12", "21:00"))
-    result = gmail_on.send(to="thu.youth@x.test", subject="s", text="t", html="h")
-    assert result.mode == "gmail" and result.status == "accepted"  # queued by Gmail, not delivered
-    assert [url for url, _ in seen] == [gmail_on.GOOGLE_TOKEN_URL, gmail_on.GMAIL_SEND_URL]
-
-
-def test_gmail_message_is_utf8_from_the_account_with_the_hebrew_sender_name(world, clock, gmail_on, monkeypatch):
-    import base64
-    from email import message_from_bytes, policy
-    seen = fake_gmail(monkeypatch, gmail_on)
-    gmail_on.send(to="thu.youth@x.test", subject="איפוס סיסמה", text="קישור: https://x.test/reset?token=t",
-                  html="<p>קישור</p>")
-    send_call = next(kw for url, kw in seen if url == gmail_on.GMAIL_SEND_URL)
-    assert send_call["headers"] == {"Authorization": "Bearer not-a-real-access-token"}
-    msg = message_from_bytes(base64.urlsafe_b64decode(send_call["json"]["raw"]), policy=policy.default)
-    assert str(msg["Subject"]) == "איפוס סיסמה"
-    assert str(msg["To"]) == "thu.youth@x.test"
-    assert "נוער מדא" in str(msg["From"]) and "mda.youth.test@gmail.com" in str(msg["From"])
-    assert msg.get_body(("plain",)).get_content().startswith("קישור")
-    assert msg.get_body(("html",)).get_content().startswith("<p>")
-
-
-def test_gmail_access_token_is_reused_until_it_expires(world, clock, gmail_on, monkeypatch):
-    seen = fake_gmail(monkeypatch, gmail_on)
-    gmail_on.send(to="a@x.test", subject="s", text="t", html="h")
-    gmail_on.send(to="b@x.test", subject="s", text="t", html="h")
-    assert sum(1 for url, _ in seen if url == gmail_on.GOOGLE_TOKEN_URL) == 1
-
-
-def test_refused_token_refresh_is_safe_and_does_not_leak_the_secret(world, clock, gmail_on, monkeypatch):
-    fake_gmail(monkeypatch, gmail_on, token_status=400)
-    with pytest.raises(gmail_on.MailNotConfigured) as exc:
-        gmail_on.send(to="a@x.test", subject="s", text="t", html="h")
-    assert "HTTP 400" in str(exc.value)
-    assert GMAIL_CLIENT_SECRET not in str(exc.value) and GMAIL_REFRESH_TOKEN not in str(exc.value)
-
-
-def test_gmail_missing_configuration_is_refused_before_any_call(world, clock, gmail_on, monkeypatch):
-    seen = fake_gmail(monkeypatch, gmail_on)
-    monkeypatch.setattr(get_settings(), "gmail_refresh_token", "")
-    with pytest.raises(gmail_on.MailNotConfigured):
-        gmail_on.send(to="a@x.test", subject="s", text="t", html="h")
-    assert seen == []
-
-
-def test_gmail_outage_answers_neutrally_and_leaves_no_usable_link(world, clock, gmail_on, monkeypatch, db):
-    import httpx
-    clock.set(at("2026-10-12", "21:00"))
-    fake_gmail(monkeypatch, gmail_on, token_error=httpx.ConnectError("unreachable"))
-    r = forgot("thu.youth@x.test")
-    assert r.status_code == 200 and r.json() == {"message": reset.NEUTRAL_MESSAGE}
-    assert db.query(PasswordReset).count() == 0
-
-
-def test_gmail_refusal_answers_neutrally(world, clock, gmail_on, monkeypatch, db):
-    clock.set(at("2026-10-12", "21:00"))
-    fake_gmail(monkeypatch, gmail_on, send_status=403)
-    assert forgot("thu.youth@x.test").json() == {"message": reset.NEUTRAL_MESSAGE}
-    assert db.query(PasswordReset).count() == 0
-
-
-# ---------- Mailjet: accepted is not delivered; refusals and outages stay safe ----------
-
-MAILJET_KEY = "not-a-real-mailjet-key"
-MAILJET_SECRET = "not-a-real-mailjet-secret"
+RESEND_KEY = "re_not_a_real_resend_key"
+RESEND_FROM = "notifications@youthrishon.com"
 
 
 @pytest.fixture
-def mailjet_on(monkeypatch):
+def resend_on(monkeypatch):
     from app.accounts import mailer
     s = get_settings()
-    monkeypatch.setattr(s, "email_mode", "mailjet")
-    monkeypatch.setattr(s, "mailjet_api_key", MAILJET_KEY)
-    monkeypatch.setattr(s, "mailjet_api_secret", MAILJET_SECRET)
-    monkeypatch.setattr(s, "email_from_address", "mda101youth@gmail.com")
+    monkeypatch.setattr(s, "email_mode", "resend")
+    monkeypatch.setattr(s, "resend_api_key", RESEND_KEY)
+    monkeypatch.setattr(s, "email_from_address", RESEND_FROM)
     return mailer
 
 
-def fake_mailjet(monkeypatch, mailer, status=200, message_status="success"):
+def fake_resend(monkeypatch, mailer, status=200, body=None):
     seen = []
+    if body is None:
+        body = {"id": "49a3999c-0ce1-4ea6-ab68-afcd6dc2e694"}
 
     class Resp:
         status_code = status
 
         def json(self):
-            return {"Messages": [{"Status": message_status}]}
+            if isinstance(body, Exception):
+                raise body
+            return body
 
     def post(url, **kw):
         seen.append((url, kw))
@@ -474,49 +382,162 @@ def fake_mailjet(monkeypatch, mailer, status=200, message_status="success"):
     return seen
 
 
-def test_mailjet_accepted_is_reported_as_accepted_not_delivered(world, clock, mailjet_on, monkeypatch, db):
-    seen = fake_mailjet(monkeypatch, mailjet_on)
-    result = mailjet_on.send(to="thu.youth@x.test", subject="איפוס סיסמה", text="קישור", html="<p>קישור</p>")
-    assert result.mode == "mailjet" and result.status == "accepted"  # queued by Mailjet, not delivered
+def test_resend_queued_is_reported_as_accepted_not_delivered(world, clock, resend_on, monkeypatch):
+    seen = fake_resend(monkeypatch, resend_on)
+    result = resend_on.send(to="thu.youth@x.test", subject="איפוס סיסמה", text="קישור", html="<p>קישור</p>")
+    assert result.mode == "resend" and result.status == "accepted"  # queued by Resend, not delivered
     url, kw = seen[0]
-    assert url == mailjet_on.MAILJET_URL
-    assert kw["auth"] == (MAILJET_KEY, MAILJET_SECRET)
-    message = kw["json"]["Messages"][0]
-    assert message["From"] == {"Email": "mda101youth@gmail.com", "Name": "נוער מדא"}
-    assert message["To"] == [{"Email": "thu.youth@x.test"}]
-    assert message["Subject"] == "איפוס סיסמה"
-    assert message["TextPart"] == "קישור" and message["HTMLPart"] == "<p>קישור</p>"
+    assert url == resend_on.RESEND_URL
+    assert kw["headers"] == {"Authorization": f"Bearer {RESEND_KEY}"}
+    payload = kw["json"]
+    assert payload["from"] == f"נוער מדא <{RESEND_FROM}>"
+    assert payload["to"] == ["thu.youth@x.test"]
+    assert payload["subject"] == "איפוס סיסמה"
+    assert payload["text"] == "קישור" and payload["html"] == "<p>קישור</p>"
 
 
-def test_mailjet_refusal_is_safe_and_does_not_leak_the_secret(world, clock, mailjet_on, monkeypatch):
-    fake_mailjet(monkeypatch, mailjet_on, status=401, message_status="error")
-    with pytest.raises(mailjet_on.MailNotConfigured) as exc:
-        mailjet_on.send(to="a@x.test", subject="s", text="t", html="h")
+def test_resend_refusal_is_safe_and_does_not_leak_the_key(world, clock, resend_on, monkeypatch):
+    fake_resend(monkeypatch, resend_on, status=401, body={"name": "validation_error", "message": "bad key"})
+    with pytest.raises(resend_on.MailNotConfigured) as exc:
+        resend_on.send(to="a@x.test", subject="s", text="t", html="h")
     assert "HTTP 401" in str(exc.value)
-    assert MAILJET_KEY not in str(exc.value) and MAILJET_SECRET not in str(exc.value)
+    assert RESEND_KEY not in str(exc.value)
 
 
-def test_mailjet_error_status_inside_a_200_is_a_refusal(world, clock, mailjet_on, monkeypatch):
-    fake_mailjet(monkeypatch, mailjet_on, status=200, message_status="error")
-    with pytest.raises(mailjet_on.MailNotConfigured):
-        mailjet_on.send(to="a@x.test", subject="s", text="t", html="h")
+@pytest.mark.parametrize("body", [{}, {"id": ""}, {"id": None}, {"id": 7}, {"message": "queued"}, ValueError("not json")])
+def test_resend_200_without_a_message_id_is_a_refusal(world, clock, resend_on, monkeypatch, body):
+    fake_resend(monkeypatch, resend_on, status=200, body=body)
+    with pytest.raises(resend_on.MailNotConfigured):
+        resend_on.send(to="a@x.test", subject="s", text="t", html="h")
 
 
-def test_mailjet_missing_configuration_is_refused_before_any_call(world, clock, mailjet_on, monkeypatch):
-    seen = fake_mailjet(monkeypatch, mailjet_on)
-    monkeypatch.setattr(get_settings(), "mailjet_api_secret", "")
-    with pytest.raises(mailjet_on.MailNotConfigured):
-        mailjet_on.send(to="a@x.test", subject="s", text="t", html="h")
+def test_resend_missing_key_is_refused_before_any_call(world, clock, resend_on, monkeypatch):
+    seen = fake_resend(monkeypatch, resend_on)
+    monkeypatch.setattr(get_settings(), "resend_api_key", "")
+    with pytest.raises(resend_on.MailNotConfigured):
+        resend_on.send(to="a@x.test", subject="s", text="t", html="h")
     assert seen == []
 
 
-def test_mailjet_outage_answers_neutrally_and_leaves_no_usable_link(world, clock, mailjet_on, monkeypatch, db):
+def test_resend_missing_sender_address_is_refused_before_any_call(world, clock, resend_on, monkeypatch):
+    seen = fake_resend(monkeypatch, resend_on)
+    monkeypatch.setattr(get_settings(), "email_from_address", "")
+    with pytest.raises(resend_on.MailNotConfigured):
+        resend_on.send(to="a@x.test", subject="s", text="t", html="h")
+    assert seen == []
+
+
+def test_resend_reset_flow_sends_one_message_with_the_link_to_the_registered_address(world, clock, resend_on,
+                                                                                    monkeypatch, db):
+    clock.set(at("2026-10-12", "21:00"))
+    seen = fake_resend(monkeypatch, resend_on)
+    assert forgot("thu.youth@x.test").json() == {"message": reset.NEUTRAL_MESSAGE}
+    assert len(seen) == 1
+    payload = seen[0][1]["json"]
+    assert payload["to"] == ["thu.youth@x.test"]
+    assert "/reset?token=" in payload["text"] and "/reset?token=" in payload["html"]
+    assert db.query(PasswordReset).count() == 1
+
+
+def test_resend_unknown_address_sends_nothing_and_answers_the_same(world, clock, resend_on, monkeypatch, db):
+    clock.set(at("2026-10-12", "21:00"))
+    seen = fake_resend(monkeypatch, resend_on)
+    assert forgot("nobody@x.test").json() == {"message": reset.NEUTRAL_MESSAGE}
+    assert seen == []
+    assert db.query(PasswordReset).count() == 0
+
+
+def test_resend_outage_answers_neutrally_and_leaves_no_usable_link(world, clock, resend_on, monkeypatch, db):
     import httpx
     clock.set(at("2026-10-12", "21:00"))
 
     def down(url, **kw):
         raise httpx.ConnectError("unreachable")
-    monkeypatch.setattr(mailjet_on.httpx, "post", down)
+    monkeypatch.setattr(resend_on.httpx, "post", down)
     r = forgot("thu.youth@x.test")
     assert r.status_code == 200 and r.json() == {"message": reset.NEUTRAL_MESSAGE}
-    assert db.query(PasswordReset).count() == 0
+    assert db.query(PasswordReset).filter(PasswordReset.used_at.is_(None)).count() == 0
+
+
+def test_resend_key_never_reaches_the_url_or_the_logs(world, clock, resend_on, monkeypatch, caplog):
+    import logging
+    clock.set(at("2026-10-12", "21:00"))
+    seen = fake_resend(monkeypatch, resend_on, status=500, body={"message": "server"})
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(resend_on.MailNotConfigured):
+            resend_on.send(to="a@x.test", subject="s", text="t", html="h")
+    url, kw = seen[0]
+    assert RESEND_KEY not in url
+    assert RESEND_KEY not in caplog.text
+
+
+# ---- SSO registration: Google creates a pending account only after the weekday is chosen ----
+
+def _start_sso(monkeypatch, sub, email, state, nonce):
+    """Runs the callback for a new Google identity and returns the client that holds the sign-up cookie."""
+    c = Client()
+    fixed_states(monkeypatch, [state, nonce])
+    c.get("/api/auth/google/start", follow_redirects=False)
+    monkeypatch.setattr(google, "exchange_code", lambda code: "raw")
+    monkeypatch.setattr(google, "verify_id_token", lambda raw: claims(sub, email, nonce))
+    r = c.get(f"/api/auth/google/callback?code=k{sub}&state={state}", follow_redirects=False)
+    return c, r
+
+
+def test_sso_registration_creates_a_pending_account_without_password(world, clock, google_on, monkeypatch, db):
+    clock.set(at("2026-10-12", "21:00"))
+    c, r = _start_sso(monkeypatch, "777", "new.person@x.test", "S-q", "N-q")
+    assert "/signup/google" in r.headers["location"] and "mda_sso_signup=" in r.headers.get("set-cookie", "")
+    assert c.get("/api/auth/sso/signup").json()["email"] == "new.person@x.test"
+    r2 = c.post("/api/auth/sso/signup", {"requested_weekday": 2, "phone": "050-1234567"})
+    assert r2.status_code == 201 and r2.json() == {"status": "pending"}
+    user = db.scalar(select(User).where(User.email == "new.person@x.test"))
+    assert user.status == "pending" and user.password_hash is None and user.requested_weekday == 2
+    assert db.scalar(select(ExternalIdentity.user_id).where(ExternalIdentity.subject == "777")) == user.id
+    assert c.post("/api/auth/sso/signup", {"requested_weekday": 2, "phone": "050-7654321"}).status_code == 400  # single use
+    # An SSO account has no password: password login is refused.
+    assert Client().post("/api/auth/login", {"email": "new.person@x.test", "password": PASSWORD}).status_code == 401
+
+
+def test_a_google_only_account_sets_its_password_through_the_reset_link(world, clock, google_on, monkeypatch, db, capture):
+    # Google-only accounts have no password. The reset link (mailbox ownership, single use, one hour) is how they set one.
+    clock.set(at("2026-10-12", "21:00"))
+    c, _ = _start_sso(monkeypatch, "778", "another.person@x.test", "S-p", "N-p")
+    assert c.post("/api/auth/sso/signup", {"requested_weekday": 4, "phone": "050-7654321"}).status_code == 201
+    forgot("another.person@x.test")
+    token = token_from(capture)
+    assert Client().post("/api/auth/password/reset", {"token": token, "password": NEW_PASSWORD}).status_code == 200
+    assert Client().post("/api/auth/login", {"email": "another.person@x.test", "password": NEW_PASSWORD}).status_code == 200
+    # The Google identity stays linked: Google sign-in for the same account still works after the password is set.
+    assert db.scalar(select(ExternalIdentity.id).where(ExternalIdentity.subject == "778")) is not None
+
+
+def test_a_registration_whose_address_is_taken_meanwhile_is_refused_and_the_draft_survives(world, clock, google_on, monkeypatch, db):
+    # The address gets an account between the Google step and the weekday step (for example by a parallel request).
+    # The completion is refused with the linking guidance, creates nothing, and keeps the draft (no repeat sign-in
+    # is forced by a refusal). Once the account is gone or the person signs in, the draft still expires normally.
+    clock.set(at("2026-10-12", "21:00"))
+    c, _ = _start_sso(monkeypatch, "779", "taken.later@x.test", "S-e", "N-e")
+    db.add(User(email="taken.later@x.test", full_name="Taken Later", password_hash=None, status="pending",
+                created_at=clock.now()))
+    db.commit()
+    before = db.query(User).count()
+    r = c.post("/api/auth/sso/signup", {"requested_weekday": 1, "phone": "050-7654321"})
+    assert r.status_code == 409 and r.json()["code"] == "account_exists"
+    assert db.query(User).count() == before
+    assert db.scalar(select(ExternalIdentity.id).where(ExternalIdentity.subject == "779")) is None
+    assert db.scalar(select(SsoSignup.id).where(SsoSignup.subject == "779")) is not None  # draft kept
+
+
+def test_sso_signup_without_a_draft_is_refused(world, clock, google_on):
+    clock.set(at("2026-10-12", "21:00"))
+    assert Client().get("/api/auth/sso/signup").status_code == 404
+    assert Client().post("/api/auth/sso/signup", {"requested_weekday": 1, "phone": "050-7654321"}).status_code == 400
+
+
+def test_sso_registration_needs_a_phone_number(world, clock, google_on, monkeypatch, db):
+    clock.set(at("2026-10-12", "21:00"))
+    c, _ = _start_sso(monkeypatch, "780", "no.phone@x.test", "S-f", "N-f")
+    assert c.post("/api/auth/sso/signup", {"requested_weekday": 3}).status_code == 422
+    assert c.post("/api/auth/sso/signup", {"requested_weekday": 3, "phone": "  "}).status_code == 422
+    assert db.scalar(select(User.id).where(User.email == "no.phone@x.test")) is None

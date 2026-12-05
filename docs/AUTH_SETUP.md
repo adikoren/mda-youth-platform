@@ -1,89 +1,145 @@
 # Password reset and Google sign-in: setup
 
-Secrets live on the server in `/etc/mda/env` and on your Mac in `~/mda-local-data/` (outside Git). Never paste them into a chat or a commit.
+Status: 2026-12-04. Secrets live on the server in `/etc/mda/env` and on the owner's Mac in `~/mda-local-data/` (outside Git). Never paste them into a chat or a commit.
 
-## 1. Email — password reset
+Server state is in [DEPLOYMENT.md](DEPLOYMENT.md). This file describes how the features work and how to set them up.
 
-Live reset emails use **Mailjet** (HTTPS API, free tier). The Gmail API route below stays available as an alternative. SMTP is not used: the Droplet cannot reach SMTP ports.
+## 1. Email: password reset through Resend
 
-Variables:
+**Resend is the only email provider.** Reset emails are sent through Resend's HTTPS API from the verified domain `youthrishon.com`. Mailjet, Brevo and Gmail sending have been removed from the code. SMTP is not used: the Droplet cannot reach SMTP ports.
+
+Resend answers "accepted" when it queues a message. Queued is not proof of delivery.
+
+### 1.1 Variables
+
+Names are read by `backend/app/core/config.py` (prefix `MDA_`).
 
 | Name | Value |
 |---|---|
-| `MDA_EMAIL_MODE` | `mailjet` for live use. `gmail` for the Gmail API route. `capture` for local development (writes files, sends nothing). `off` sends nothing. |
-| `MDA_MAILJET_API_KEY` | API key from Mailjet (Account settings → REST API → API key management). |
-| `MDA_MAILJET_API_SECRET` | The matching secret key. |
-| `MDA_GMAIL_CLIENT_ID` | OAuth client ID (Desktop app) from Google Cloud. Gmail route only. |
-| `MDA_GMAIL_CLIENT_SECRET` | OAuth client secret of the same client. |
-| `MDA_GMAIL_REFRESH_TOKEN` | Refresh token with the `gmail.send` scope, from the helper script below. |
-| `MDA_EMAIL_FROM_ADDRESS` | The dedicated Gmail address (the account that gave the refresh token). |
+| `MDA_EMAIL_MODE` | `resend` for live use. `capture` for local development and the e2e stack (writes files, sends nothing). `off` sends nothing. |
+| `MDA_RESEND_API_KEY` | Resend API key with **sending access** only, created in the Resend dashboard. A production key, never a test key. |
+| `MDA_EMAIL_FROM_ADDRESS` | `notifications@youthrishon.com` (must be on the verified domain). |
 | `MDA_EMAIL_FROM_NAME` | Defaults to `נוער מדא`. |
-| `MDA_PUBLIC_BASE_URL` | The public HTTPS address of the app, currently `https://188-166-161-195.sslip.io`. Reset links are built from this only. |
+| `MDA_PUBLIC_BASE_URL` | `https://youthrishon.com`. Reset links are built from this only, never from a request header. |
+| `MDA_COOKIE_SECURE` | `true` on the public HTTPS site. |
+| `MDA_EMAIL_CAPTURE_DIR` | Local only: folder for captured messages. Defaults to `~/mda-local-data/outbox`. |
 
-### Mailjet setup (live route)
+With `MDA_EMAIL_MODE=resend`, the app refuses to send unless `MDA_RESEND_API_KEY` and `MDA_EMAIL_FROM_ADDRESS` are both set. A key alone does nothing; the mode must be `resend`. Any other mode value sends nothing.
 
-1. In Mailjet, go to **Account settings → Sender addresses & domains** and confirm the sender `mda101youth@gmail.com` from the link Mailjet emails to it. Mailjet refuses messages from unconfirmed senders.
-2. Go to **Account settings → REST API → API key management**, copy the API key and secret key.
-3. On the server, put `MDA_EMAIL_MODE=mailjet`, `MDA_MAILJET_API_KEY`, `MDA_MAILJET_API_SECRET` and `MDA_EMAIL_FROM_ADDRESS=mda101youth@gmail.com` into `/etc/mda/env`, then run `systemctl restart mda-api`.
+When Resend accepts a message, the app logs the Resend message id (not a secret). When it refuses or cannot be reached, the reset request is still answered neutrally, no usable link is left behind, and the server logs `password reset not sent: <reason>`. The key and the link are never logged.
 
-Mailjet's answer "success" means it accepted the message, not that it reached the inbox.
+### 1.2 Resend setup
 
-### Gmail API route (alternative)
+1. In Resend, the domain `youthrishon.com` must show as **verified**. Its DNS records are in Spaceship: DKIM TXT `resend._domainkey`, the `rsend` and `send` CNAMEs, and the `_dmarc` TXT.
+2. In Resend, go to **API Keys → Create API key**. Give it **Sending access** only, restricted to `youthrishon.com` if offered. Copy it once.
+3. Enter the key on the server yourself (section 1.4). Never paste it into a chat, a commit or a shared screen.
 
-### Steps in Google Cloud Console
+### 1.3 Test with one real message
 
-1. Sign in with the dedicated Gmail account. Create a project (for example `mda-youth`).
-2. **APIs & Services → Library**: enable the **Gmail API**.
-3. **APIs & Services → OAuth consent screen**: user type **External**, app name `נוער מדא`, support and developer e-mail = the Gmail address. Under **Scopes**, add `https://www.googleapis.com/auth/gmail.send` only.
-4. Still on the consent screen, press **Publish app** (move to "In production"). While the app stays in "Testing", Google expires refresh tokens after 7 days and reset emails stop. Google may show an "unverified app" warning on the consent page; that is expected for a send-only app used by its owner.
-5. **Credentials → Create credentials → OAuth client ID**, type **Desktop app**. Keep the client ID and secret for step 6.
+1. Open `https://youthrishon.com/login`, choose "שכחתי סיסמה", and enter your own registered address.
+2. The screen shows the same neutral message in every case.
+3. Check the inbox and the spam folder.
+4. If nothing arrives after a few minutes, check the Resend dashboard (**Emails**) for the status of the message. Then check the server log, which records the reason and never a secret:
 
-### Get the refresh token (on your Mac)
+   ```bash
+   journalctl -u mda-api -n 50 --no-pager | grep -E 'resend|password reset'
+   ```
 
-6. From the repository folder run `python3 scripts/gmail-refresh-token.py`. Paste the client ID, then the client secret (hidden). Sign in with the Gmail account in the browser and allow sending.
-7. The script writes `~/mda-local-data/gmail-oauth.env` (permissions 600) and prints only that path. Do not open it in a shared screen or paste it into chat.
+### 1.4 Switching the server to Resend (owner runs this)
 
-### Put the values on the server (once)
+Not yet applied. Run the read-only checks in DEPLOYMENT.md first, then:
 
-8. Open a session on the Droplet: `ssh root@188.166.161.195`.
-9. Edit the environment file: `nano /etc/mda/env`. Add or change these lines, copying the values from `~/mda-local-data/gmail-oauth.env`:
+1. Back up the environment file (this keeps the current values for rollback):
 
+   ```bash
+   cp -a /etc/mda/env /etc/mda/env.bak-$(date +%F-%H%M)
+   ```
+
+2. Check the current mode and sender without printing secrets:
+
+   ```bash
+   grep -E '^MDA_(EMAIL_MODE|EMAIL_FROM_ADDRESS|PUBLIC_BASE_URL|COOKIE_SECURE)=' /etc/mda/env
+   ```
+
+3. Edit the file yourself (`nano /etc/mda/env`). Set these lines, enter the key yourself, and remove any `MDA_MAILJET_*`, `MDA_GMAIL_*` or `MDA_BREVO_*`/`BREVO_*` lines:
+
+   ```
+   MDA_EMAIL_MODE=resend
+   MDA_RESEND_API_KEY=<the Resend key>
+   MDA_EMAIL_FROM_ADDRESS=notifications@youthrishon.com
+   MDA_PUBLIC_BASE_URL=https://youthrishon.com
+   MDA_COOKIE_SECURE=true
+   ```
+
+4. Restart the API and confirm it is running:
+
+   ```bash
+   systemctl restart mda-api && systemctl is-active mda-api
+   ```
+
+   The worker does not send reset email, so it needs no restart for this change.
+
+5. Confirm the public address answers:
+
+   ```bash
+   curl -sI https://youthrishon.com/api/health | head -1
+   ```
+
+   Expected: `HTTP/2 200`.
+
+**Rollback:**
+
+```bash
+cp -a /etc/mda/env.bak-<the-stamp> /etc/mda/env && systemctl restart mda-api
 ```
-MDA_EMAIL_MODE=gmail
-MDA_GMAIL_CLIENT_ID=...
-MDA_GMAIL_CLIENT_SECRET=...
-MDA_GMAIL_REFRESH_TOKEN=...
-MDA_EMAIL_FROM_ADDRESS=the-gmail-address@gmail.com
-MDA_EMAIL_FROM_NAME=נוער מדא
-MDA_PUBLIC_BASE_URL=https://188-166-161-195.sslip.io
-```
 
-10. Restart the API: `systemctl restart mda-api`.
-
-### Test with one real message
-
-1. Open `https://188-166-161-195.sslip.io/login`, choose "שכחתי סיסמה", and enter your own registered address.
-2. The screen shows the neutral message in every case.
-3. The API answers "accepted" when Gmail queues the message. That is not delivery. Check your inbox and spam folder. If nothing arrives, check the API log on the server: `journalctl -u mda-api -n 50 --no-pager` (it records the reason, never a secret).
-
-Note: "accepted" means Gmail queued the message, not that it reached the inbox.
+If the restored file has an old mode, the new code refuses to send (it has no Mailjet, Brevo or Gmail route), and reset requests are still answered neutrally. Set `MDA_EMAIL_MODE=off` to stop attempts entirely.
 
 ## 2. Google sign-in
 
-Variables: `MDA_GOOGLE_CLIENT_ID`, `MDA_GOOGLE_CLIENT_SECRET`. The button appears only when both are set.
+Enabled only when `MDA_GOOGLE_CLIENT_ID` and `MDA_GOOGLE_CLIENT_SECRET` are set. `GET /api/auth/capabilities` shows
+`{"google": true}` when it is on. Scopes: `openid email profile` only.
 
-Steps in Google Cloud Console:
+**Identity.** Accounts are matched by Google's stable `sub` (table `external_identities`), never by email alone.
 
-1. Create (or choose) a project, then open **APIs & Services → OAuth consent screen**. Choose External, add the app name, and add your address as a test user while the app is in testing.
-2. Under **Scopes**, add only `openid`, `email` and `profile`.
-3. Open **Credentials → Create credentials → OAuth client ID**, type **Web application**.
-4. Add these **Authorized redirect URIs** (one per environment):
-   - Local: `http://localhost:5173/api/auth/google/callback`
-   - Hosted: `https://188-166-161-195.sslip.io/api/auth/google/callback`
-5. Copy the client ID and client secret into `/etc/mda/env` (or `secrets.env` locally).
+**Three cases, by design:**
+1. **Linked identity:** signs in directly, if the account is active.
+2. **New identity, address not registered:** a registration draft (`sso_signups`) is created for 15 minutes
+   (`MDA_SSO_DRAFT_MINUTES`). The person chooses a weekday and gives a phone number, then waits for manager approval,
+   as for every registration. There is at most one draft per Google identity. Each new sign-in replaces it and its cookie.
+3. **New identity, address already registered:** nothing is created or linked. The answer says to sign in with the
+   password and link Google from the profile.
 
-Linking an existing account: sign in with email and password, open **החשבון שלי** (`/profile`), enter the password again, then press "קישור Google". The Google address must match the account's email. Signing in with Google alone never links an account by email.
+**Linking an existing account.** From the profile, the person enters the password again (re-authentication), then
+completes the Google step. One Google identity per account. A Google account already linked elsewhere is refused.
+Linking never happens from an email match.
 
-## 3. What is and isn't automated
+**Google-only accounts** have no password. They can set one through the password reset link (sent to the registered
+address). That link is single use, lasts one hour and revokes the account's sessions when used.
 
-Automated tests use the capture folder and mocked Google and Gmail responses. Nothing is sent to real people during testing. The real Gmail send, the real Google token exchange, and the real consent flow are checked by hand, as above.
+**Cleanup.** The worker deletes expired drafts on every pass (`sso_drafts_purged` in its log line). A completed draft
+is deleted at once, so no name or address is kept after the account exists.
+
+## 3. Automated tests
+
+The tests use a capture folder, a fake HTTP layer for the Resend API, and mocked Google responses. Nothing is sent to real people during testing. The real Resend send and the real Google consent flow are checked by hand, as above.
+
+The Playwright e2e test (`frontend/e2e/password-reset.spec.ts`) runs against the disposable e2e stack, which captures mail to a folder (`scripts/e2e-stack.sh`).
+
+```bash
+cd backend
+MDA_TEST_DATABASE_URL=postgresql+psycopg://<user>@localhost:5432/mda_test \
+  python -m pytest tests/test_password_reset_google.py -q
+```
+
+The test database name must end in `_test`; the suite drops and recreates its schema.
+
+## 5. Backlog: session revocation for account deletion and blocking (not implemented)
+
+These are separate backlog items. When they are built, they must meet these requirements:
+- **Account deletion:** revoke every session of the account (`sessions.revoked_at`) in the same transaction that
+  removes or anonymises the account; keep Google identities and drafts from being reused (delete `external_identities`
+  rows and any `sso_signups` for the account's identities).
+- **Blocking (status `inactive`):** revoke every session at the moment of blocking, not only refuse them on the next
+  request. The next-request refusal already exists as a backstop.
+- **Both:** write an audit row, and add a test that a copied cookie stops working immediately.

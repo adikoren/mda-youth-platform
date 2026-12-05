@@ -1,5 +1,5 @@
 """Scheduling-proposal API (docs/SCHEDULING_AGENT_PLAN.md, D-92, D-93, D-95, D-96). Same scope as the date's draft:
-the date's managers and admins; other managers 403, everyone else 404 (D-85).
+the date's managers and admins; other managers 403, everyone else 404 (D-99).
 
 POST /days/{id}/proposals        "Generate proposal" (free places only); queued, built by the worker
 POST /days/{id}/repairs          "Repair" (may change existing seats within the scope); queued, built by the worker

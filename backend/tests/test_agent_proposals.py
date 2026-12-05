@@ -1,4 +1,4 @@
-"""RETIRED LLM flow (D-86/D-90; retired by D-92): validate_proposal, the code check of a model-built proposal. Kept
+"""RETIRED LLM flow (D-100/D-102; retired by D-92): validate_proposal, the code check of a model-built proposal. Kept
 while app/agent/validate.py stays in the repository. The approved flow's apply, choices and revalidation are tested
 in tests/test_agent_fill.py."""
 import copy

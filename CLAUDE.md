@@ -39,3 +39,12 @@ Before implementing a feature, identify its entities, access policy, transaction
 ## Suggested first message to Claude Code
 
 Read CLAUDE.md and all referenced Markdown files. We are starting with architecture and system design. Summarize confirmed requirements versus proposals, flag contradictions and blockers, and propose the entity model, authorization approach and first end-to-end development slice. Explain the main tradeoffs before implementing the application.
+
+## Git workflow (applies to every session)
+
+- `main`: stable, production-ready code only. Never develop or commit directly on `main`. Code reaches `main` only by merging `develop`, through a pull request the owner approves.
+- `develop`: integration and testing. Feature branches are merged here first.
+- `feature/*`: all new development, bug fixes and cleanup. Always create them from `develop`, never from `main` and never from another feature branch unless the owner says so.
+- The path is always `feature/*` → `develop` → `main`. Do not skip `develop`.
+- Never rebase, reset or force-push a shared branch. Never merge or deploy without the owner's approval.
+- Do not touch the `agent` branch (scheduling agent) unless the owner asks.

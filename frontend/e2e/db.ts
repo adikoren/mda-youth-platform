@@ -41,3 +41,20 @@ export function thursdayWithRegistrations(excluded: string[]): string {
   if (!date) throw new Error("no Thursday with registrations in the e2e database");
   return date;
 }
+
+// The first activity day after today that falls on a weekday (0 = Sunday … 4 = Thursday), skipping the dates
+// other scenarios use. The seeded calendar moves with today, so specs never fix a calendar date.
+export function upcomingDate(weekday: number, excluded: string[] = []): string {
+  const skip = excluded.length ? `and local_date not in (${excluded.map((d) => `'${d}'`).join(",")})` : "";
+  const date = sql(`select local_date from activity_days where extract(dow from local_date) = ${weekday}
+                     and local_date > current_date ${skip}
+                     order by local_date limit 1`);
+  if (!date) throw new Error(`no upcoming weekday ${weekday} in the e2e database`);
+  return date;
+}
+
+// The day's date as the app writes it: "29.10.2026" (long), "29.10" (day and month) and "5.11.26" (short).
+export function dateTexts(localDate: string) {
+  const [y, m, d] = localDate.split("-");
+  return { long: `${d}.${m}.${y}`, dayMonth: `${d}.${m}`, short: `${Number(d)}.${Number(m)}.${y.slice(2)}` };
+}

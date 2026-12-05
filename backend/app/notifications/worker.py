@@ -17,6 +17,8 @@ from app.accounts.models import DayMembership, User, VolunteerLevel
 from app.core.config import get_settings
 from app.core.db import session_factory
 from app.core.timeutil import SATURDAY, local_dt, local_midnight_after, local_today, local_weekday
+from app.accounts.google import purge_expired_drafts
+from app.days.auto_open import ensure_open_dates
 from app.days.models import ActivityDay
 from app.scheduling.retention import purge_expired
 from app.agent.proposals import run_next_queued
@@ -173,15 +175,26 @@ def deliver_batch(db: Session, now: datetime, limit: int = 100) -> dict:
 
 def run_once(now: datetime | None = None) -> dict:
     now = now or get_clock().now()
+    # First: make sure every date whose registration window is open exists (D-85). This runs before
+    # the reminders so a newly created date is announced by the existing "registration opened" logic.
+    # A failure here is logged and does not stop reminders or delivery.
+    opened: list = []
+    try:
+        with session_factory()() as db:
+            opened = ensure_open_dates(db, now)
+    except Exception:  # noqa: BLE001
+        log.exception("automatic date creation failed; will retry on the next pass")
     with session_factory()() as db:
         created = enqueue_due_reminders(db, now)
         stats = deliver_batch(db, now)
     with session_factory()() as db:
         purged = purge_expired(db, now)  # schedule retention: two months after a date's last shift
     with session_factory()() as db:
+        drafts = purge_expired_drafts(db, now)  # unfinished Google registrations whose time has run out
+    with session_factory()() as db:
         proposal = run_next_queued(db, now)  # scheduling proposals: at most one build per pass (D-92)
-    return {"reminders_created": created, "schedule_versions_purged": purged["versions"],
-            "proposal_built": str(proposal) if proposal else None, **stats}
+    return {"dates_created": len(opened), "reminders_created": created, "schedule_versions_purged": purged["versions"],
+            "sso_drafts_purged": drafts, "proposal_built": str(proposal) if proposal else None, **stats}
 
 
 def main() -> None:
@@ -193,6 +206,7 @@ def main() -> None:
         log.info("pass: %s", run_once())
         return
     poll = get_settings().worker_poll_seconds
+    log.info("worker started; first pass now, then every %s s", poll)
     while True:
         try:
             log.info("pass: %s", run_once())
