@@ -311,5 +311,5 @@ def test_generate_review_refine_apply_publish(world, db, thursday):
     got = Client("thu.trainee@x.test").get(f"/api/schedule/{world.day(THU)}")
     assert got.status_code == 200
     assert world.uid("thu_trainee") in json.dumps(got.json())
-    # The card's "last shift" is an actual shift: the published 22.10 seat is still in the future (today is 19.10).
-    assert c.get(f"/api/people/{world.uid('thu_trainee')}").json()["last_shift_date"] is None
+    # Publication is not attendance (D-97): nothing is recorded until the manager confirms after the shift.
+    assert c.get(f"/api/people/{world.uid('thu_trainee')}").json()["last_confirmed_participation"] is None

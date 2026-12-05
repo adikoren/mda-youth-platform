@@ -30,7 +30,8 @@ from app.notifications.models import OutboxMessage, PushSubscription
 from app.registration.models import Registration, RegistrationChoice
 from app.agent.models import ScheduleProposal
 from app.cards.models import CardNote, CardNoteShare
-from app.scheduling.models import ScheduleVersion, ShiftPairException, VolunteerParticipation
+from app.accounts.models import VolunteerParticipation
+from app.scheduling.models import ScheduleVersion, ShiftAttendance, ShiftPairException
 
 DEMO_DOMAIN = "example.test"
 VOLUNTEER_COUNT = 240
@@ -251,9 +252,8 @@ def clean(db: Session, path: Path = DEFAULT_MANIFEST) -> dict:
     if day_ids:
         shift_ids = select(Shift.id).where(Shift.activity_day_id.in_(day_ids))
         run("audit_events_days", delete(AuditEvent).where(AuditEvent.object_id.in_([str(x) for x in day_ids])))
-        # Rows that point at the dates' schedule versions go first (D-85).
-        run("volunteer_participation", delete(VolunteerParticipation).where(
-            VolunteerParticipation.activity_day_id.in_(day_ids)))
+        # Rows that point at the dates' shifts go first (D-97).
+        run("shift_attendance", delete(ShiftAttendance).where(ShiftAttendance.shift_id.in_(shift_ids)))
         run("schedule_proposals", delete(ScheduleProposal).where(ScheduleProposal.activity_day_id.in_(day_ids)))
         run("shift_pair_exceptions", delete(ShiftPairException).where(ShiftPairException.activity_day_id.in_(day_ids)))
         run("card_note_shares_days", delete(CardNoteShare).where(CardNoteShare.activity_day_id.in_(day_ids)))

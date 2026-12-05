@@ -115,7 +115,9 @@ def person_profile(user_id: uuid.UUID, actor: Actor = Depends(get_active_actor),
            "home_weekday": wd, "home_weekday_name": WEEKDAY_NAMES_HE[wd] if wd is not None else None,
            "phone": p.phone}
     if actor.is_admin or actor.is_youth_manager or actor.is_day_manager:
-        # Scheduling context for managers (agent plan R-8, R-9): neither counts as a shift.
+        # Professional facts for managers (D-97), from the same reader the agent uses. Boarding-only places, late
+        # cancellations and pending attendance cover the retained 60 days only; none of them is participation.
+        from app.accounts.models import User as U
         from app.scheduling import participation
 
         def dated(rows):
@@ -123,12 +125,18 @@ def person_profile(user_id: uuid.UUID, actor: Actor = Depends(get_active_actor),
 
         out["late_cancellations"] = dated(participation.late_cancellations(db, {user_id}, limit=10))
         out["boarding_only"] = dated(participation.boarding_only(db, {user_id}, limit=10))
-        # The last shift that actually happened: a published seat on a later date is a future assignment (D-93).
-        from app.core.timeutil import local_today
-        last = participation.last_shift_dates(db, {user_id}, before=local_today(now)).get(user_id)
-        out["last_shift_date"] = last.isoformat() if last else None
+        last = participation.last_confirmed(db, {user_id}).get(user_id)
+        out["last_confirmed_participation"] = last.isoformat() if last else None
+        out["attendance_pending"] = participation.pending_attendance(db, {user_id}, now).get(user_id, 0)
+        summary = participation.summaries(db, {user_id}).get(user_id)
+        if summary is not None and summary.corrected_at is not None:
+            by = db.get(U, summary.corrected_by_id) if summary.corrected_by_id else None
+            out["participation_correction"] = {"at": summary.corrected_at.isoformat(),
+                                               "by": by.full_name if by else None,
+                                               "reason": summary.correction_reason}
+        out["can_correct_participation"] = participation.can_correct(actor, wd)
         if p.level == "trainee":
-            from app.mentoring.service import progress_for  # D-39: rides + corrections, permanent
+            from app.mentoring.service import progress_for  # D-39: journal cases + corrections, permanent
             out["progress"] = progress_for(db, [user_id])[user_id]
     return out
 
@@ -429,3 +437,61 @@ def revoke_exception(exception_id: uuid.UUID, actor: Actor = Depends(get_active_
                      now: datetime = Depends(now_dep)):
     from app.scheduling import exceptions
     return exceptions.as_dict(exceptions.revoke(db, actor, exception_id, now))
+
+
+# ---------- attendance (D-97) ----------
+
+class AttendanceEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: uuid.UUID
+    status: str
+    replaces_user_id: uuid.UUID | None = None
+
+
+class AttendanceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int
+    entries: list[AttendanceEntry] = Field(max_length=200)
+
+
+@manage.get("/attendance/pending")
+def pending_attendance(actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db),
+                       now: datetime = Depends(now_dep)):
+    from app.scheduling import attendance
+    return attendance.pending_for(db, actor, now)
+
+
+@manage.get("/shifts/{shift_id}/attendance")
+def shift_attendance(shift_id: uuid.UUID, actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db),
+                     now: datetime = Depends(now_dep)):
+    from app.scheduling import attendance
+    return attendance.review(db, actor, shift_id, now)
+
+
+@manage.post("/shifts/{shift_id}/attendance")
+def confirm_attendance(shift_id: uuid.UUID, body: AttendanceIn, actor: Actor = Depends(get_active_actor),
+                       db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
+    from app.scheduling import attendance
+    return attendance.confirm(db, actor, shift_id, [e.model_dump() for e in body.entries], body.expected_revision, now)
+
+
+class ParticipationCorrectionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    last_participation: date | None
+    reason: str = Field(max_length=300)
+
+
+@router.post("/people/{user_id}/participation-correction")
+def correct_participation(user_id: uuid.UUID, body: ParticipationCorrectionIn,
+                          actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db),
+                          now: datetime = Depends(now_dep)):
+    from app.access.policies import can_view_profile
+    from app.accounts.models import User
+    from app.scheduling import participation
+    from app.scheduling.pool import people
+    # The home-day manager may correct even when the card is no longer visible to them (their access to a card
+    # comes from retained registrations or seats, which the purge removes).
+    home = people(db, {user_id})[user_id].home_weekday if db.get(User, user_id) else None
+    if not can_view_profile(db, actor, user_id) and not participation.can_correct(actor, home):
+        raise not_found("profile_not_found", "הפרופיל לא נמצא")
+    return participation.correct(db, actor, user_id, body.last_participation, body.reason, now)

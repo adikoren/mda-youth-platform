@@ -62,13 +62,14 @@ def get_day_candidates(db: Session, actor: Actor, day_id: uuid.UUID, now: dateti
             ids[f"{prefix}{n}"], short[uid] = uid, f"{prefix}{n}"
 
     found = set(short)
-    # Actual participation only: a published seat on a date that has not happened yet (before today) is a future
-    # assignment, not a shift. Cancelled seats never count (participation type "seated" only).
+    # Confirmed attendance only (D-97): a published seat, a boarding place or a pending (unconfirmed) shift is never
+    # participation. Same reader as the volunteer card. Boarding-only places, late cancellations and pending
+    # attendance cover the retained 60 days only.
     before = min(day.local_date, local_today(now))
-    last = participation.last_shift_dates(db, found, before=before)
+    last = participation.last_confirmed(db, found, before=before)
     boarded = participation.boarding_only(db, found, before=before)
     cancelled = participation.late_cancellations(db, found, before=before)
-    scheduled_before = participation.ever_scheduled(db, found, before=before)
+    pending = participation.pending_attendance(db, found, now, before=before)
     progress = progress_for(db, [u for u, p in info.items() if p.level == "trainee"])
 
     def days_ago(items):
@@ -78,20 +79,15 @@ def get_day_candidates(db: Session, actor: Actor, day_id: uuid.UUID, now: dateti
         p = info[uid]
         out = {"level": p.level,
                "days_since_last_shift": (day.local_date - last[uid]).days if uid in last else None,
+               "attendance_pending": pending.get(uid, 0),
                "boarding_only": days_ago(boarded.get(uid, [])),
-               "late_cancellations": days_ago(cancelled.get(uid, [])),
-               "alerts": []}
-        no_rides = True
+               "late_cancellations": days_ago(cancelled.get(uid, []))}
         if p.level == "trainee":
+            # מספר מקרים: cases in the mentoring journal plus its corrections (D-39), not shifts or boardings.
             ride = progress[uid]
             out["ride_count"] = ride["ride_count"]
             out["days_since_last_ride"] = ((day.local_date - date.fromisoformat(ride["last_ride_date"])).days
                                            if ride["last_ride_date"] else None)
-            no_rides = ride["ride_count"] == 0 and ride["last_ride_date"] is None
-        # The participation history is permanent, so "never scheduled before" is exact. Rides entered as
-        # corrections (from before the system) also mean it is not a first shift.
-        if uid not in scheduled_before and no_rides:
-            out["alerts"].append("first_shift")
         return out
 
     def operator(sl: AmbulanceSlot) -> dict | None:

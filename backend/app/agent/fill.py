@@ -686,7 +686,7 @@ def people_facts(db: Session, actor: Actor, day: ActivityDay, state: DayState, n
         f = by_uid.get(str(u), {})
         out[str(u)] = {"name": info.full_name, "level": info.level,
                        "days_since_last_shift": f.get("days_since_last_shift"), "ride_count": f.get("ride_count"),
-                       "alerts": f.get("alerts", []), "source": source.get(str(u), {}),
+                       "attendance_pending": f.get("attendance_pending", 0), "source": source.get(str(u), {}),
                        "arrival": arrival.get(str(u), {})}
     return out
 

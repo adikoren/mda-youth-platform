@@ -2,6 +2,7 @@ import uuid
 from datetime import date, datetime, time
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
     Time,
@@ -128,30 +129,33 @@ class BoardingEntry(Base):
     position: Mapped[int] = mapped_column(SmallInteger)
 
 
-PARTICIPATION_TYPES = ("seated", "boarding_only", "late_cancelled")
+ATTENDANCE_STATUSES = ("attended", "absent")
 
 
-class VolunteerParticipation(Base):
-    """Permanent participation history (agent plan D-85): one row per person per shift of a published date.
-    Rebuilt for a date at each publication from its latest published version; a post-publication cancellation
-    turns the row into late_cancelled. Dates and shift kinds only, no crew. Never deleted by retention (D-64),
-    so last-shift dates and first-shift alerts stay correct after old schedules are purged."""
+class ShiftAttendance(Base):
+    """Confirmed attendance of one person in one shift (D-97), written only by the date's manager after the shift
+    ends. A published seat is the starting point of the review, never attendance by itself; a shift with no rows
+    and no confirmation is pending. scheduled = the person was on the published schedule (seat, boarding order or
+    operating volunteer) at confirmation; a replacement is an attendee who was not (status attended, optionally
+    replacing a scheduled person). Operational data: deleted with the date's schedule after 60 days (D-64), once
+    the attended dates are folded into the volunteer summary (accounts.VolunteerParticipation)."""
 
-    __tablename__ = "volunteer_participation"
+    __tablename__ = "shift_attendance"
     __table_args__ = (
-        UniqueConstraint("activity_day_id", "shift_id", "user_id"),
-        CheckConstraint(check_in("type", PARTICIPATION_TYPES), name="type"),
+        UniqueConstraint("shift_id", "user_id"),
+        CheckConstraint(check_in("status", ATTENDANCE_STATUSES), name="status"),
+        CheckConstraint("scheduled OR status = 'attended'", name="replacement_attended"),
+        CheckConstraint("replaces_user_id IS NULL OR NOT scheduled", name="replaces_only_replacement"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
-    activity_day_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("activity_days.id"))
-    local_date: Mapped[date] = mapped_column(Date)
     shift_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shifts.id"))
-    shift_kind: Mapped[str] = mapped_column(String(16))
-    type: Mapped[str] = mapped_column(String(16))
-    version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schedule_versions.id"))  # the version it came from
-    updated_at: Mapped[datetime] = tstz()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(String(16))
+    scheduled: Mapped[bool] = mapped_column(Boolean)
+    replaces_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    recorded_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    recorded_at: Mapped[datetime] = tstz()  # changes only when this person's status changes
 
 
 SHIFT_PAIRS = ("reinforcement_evening", "morning_evening")

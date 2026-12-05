@@ -19,7 +19,7 @@ from app.agent.models import ScheduleProposal
 from app.agent.proposals import run_next_queued
 from app.agent.selection import SELECT_SCHEMA, land_trainees
 from app.days.models import Shift
-from app.scheduling.models import ScheduleVersion, VolunteerParticipation
+from app.scheduling.models import AssignmentCancellation, ScheduleVersion, ShiftAttendance
 from tests.conftest import Client, at
 from tests.helpers import assign, board, register, shift
 
@@ -126,12 +126,16 @@ def crew(c, world, day, kind="evening"):
     return {sl["slot_key"]: sorted(x["user_id"] for x in sl["crew"]) for sl in shift(b, kind)["slots"]}
 
 
-def participation(db, world, who, day, typ="seated"):
+def participation(db, world, who, day, typ="attended"):
     d = world.days[day]
     sh = db.scalar(select(Shift).where(Shift.activity_day_id == d.id, Shift.kind == "evening"))
     version = db.scalar(select(ScheduleVersion.id).where(ScheduleVersion.activity_day_id == world.days[THU].id))
-    db.add(VolunteerParticipation(user_id=world.uid(who), activity_day_id=d.id, local_date=d.local_date,
-                                  shift_id=sh.id, shift_kind="evening", type=typ, version_id=version, updated_at=NEXT))
+    # D-97: only confirmed attendance is participation; a late cancellation is a cancellation row.
+    if typ == "attended":
+        db.add(ShiftAttendance(shift_id=sh.id, user_id=world.uid(who), status="attended", scheduled=True,
+                               recorded_by_id=world.uid("thu_mgr"), recorded_at=NEXT))
+    else:
+        db.add(AssignmentCancellation(version_id=version, shift_id=sh.id, user_id=world.uid(who), cancelled_at=NEXT))
     db.commit()
 
 
@@ -206,7 +210,7 @@ def test_a_false_gap_claim_and_an_unsupported_number_go_back(world, db, thursday
     assert placed(p) == {world.uid("mon_vol")}
     e = explanations(p, world.uid("mon_vol"), "assigned")[0]
     assert e["source"] == "agent" and e["codes"] == ["gap_since_participation"]
-    assert e["facts"] == [{"ref": f"people.{y_mon}.last_participation_days_ago", "label": "ימים מאז המשמרת האחרונה",
+    assert e["facts"] == [{"ref": f"people.{y_mon}.last_participation_days_ago", "label": "ימים מאז ההשתתפות המאושרת האחרונה",
                            "value": 11, "about": world.uid("mon_vol")}]
 
 
@@ -313,9 +317,12 @@ def test_what_reaches_the_model_is_short_ids_facts_and_guidance_only(world, db, 
     fake = FakeModel(bad=[lambda req: answer(req)] * 3)   # never valid; only the request is inspected here
     p = generate(c, world, THU, db, fake, circumstances="Ambulance 2 leaves early")
     sent = "\n".join(fake.raw)
+    from app.agent.selection import prompt
+    data = sent.replace(prompt(), "")  # the fixed instructions use English words such as "pending"
     assert not UUID_RE.search(json.dumps(fake.requests))
     for u in world.users.values():
-        assert u.email not in sent and u.full_name not in sent
+        # Whole words only: the synthetic user "pending" is also part of the fact name "attendance_pending".
+        assert u.email not in sent and not re.search(rf"(?<!\w){re.escape(u.full_name)}(?!\w)", data)
     assert sensitive not in sent and "divorc" not in sent
     assert "Ambulance 2 leaves early" in sent
     y = sid(db, world, THU, "thu_youth")
@@ -328,8 +335,8 @@ def test_last_actual_participation_and_unknown_history(world, db, thursday):
     c = mgr()
     capacities(c, thursday, "evening", [2, 0])
     participation(db, world, "thu_youth", "2026-10-15")          # past: counts
-    participation(db, world, "thu_youth", "2026-10-20")          # after "today" (19.10): a future seat, not a shift
-    participation(db, world, "mon_vol", "2026-10-13", "late_cancelled")
+    participation(db, world, "thu_youth", "2026-10-20")          # after "today" (19.10): not yet a past date
+    participation(db, world, "mon_vol", "2026-10-13", "cancelled")
     fake = FakeModel(bad=[lambda req: answer(req)] * 3)
     generate(c, world, THU, db, fake)
     people = fake.requests[0]["people"]

@@ -22,13 +22,13 @@ import re
 
 # Preference reasons the model may give. Each has a Hebrew label for the manager.
 AGENT_CODES = {
-    "gap_since_participation": "עבר יותר זמן מאז המשמרת האחרונה",
+    "gap_since_participation": "עבר יותר זמן מאז ההשתתפות המאושרת האחרונה",
     "recent_participation": "השתתף/ה לאחרונה, יחסית לנבחרים",
-    "participation_unknown": "אין רישום של השתתפות קודמת",
-    "fewer_rides": "פחות נסיעות",
-    "long_since_ride": "עבר יותר זמן מאז הנסיעה האחרונה",
+    "participation_unknown": "אין השתתפות מאושרת קודמת",
+    "fewer_rides": "מספר מקרים נמוך יותר",
+    "long_since_ride": "עבר יותר זמן מאז המקרה האחרון",
     "waited_on_boarding": "היה/תה בסדר העלייה בלי שיבוץ",
-    "first_shift": "משמרת ראשונה",
+    "attendance_pending": "יש משמרות קודמות שהנוכחות בהן עוד לא אושרה",
     "guidance": "לפי הנחיית שיבוץ בכרטיס",
     "mentor_pairing": "התאמת חונך/ת לחניך/ה",
     "circumstances": "לפי נסיבות הסבב שכתב/ה המנהל/ת",
@@ -64,12 +64,12 @@ RULE_CODES = {
 }
 
 FACT_LABELS = {
-    "last_participation_days_ago": "ימים מאז המשמרת האחרונה",
-    "ride_count": "נסיעות",
-    "days_since_last_ride": "ימים מאז הנסיעה האחרונה",
-    "boarding_only": "פעמים בסדר העלייה בלי שיבוץ",
-    "late_cancellations": "ביטולים מאוחרים",
-    "alerts": "התראות",
+    "last_participation_days_ago": "ימים מאז ההשתתפות המאושרת האחרונה",
+    "ride_count": "מספר מקרים",
+    "days_since_last_ride": "ימים מאז המקרה האחרון",
+    "boarding_only": "פעמים בסדר העלייה בלי שיבוץ (60 הימים האחרונים)",
+    "late_cancellations": "ביטולים מאוחרים (60 הימים האחרונים)",
+    "attendance_pending": "משמרות שהנוכחות בהן ממתינה לאישור",
     "registered": "הרשמה",
     "arrival": "שעת הגעה",
     "level": "רמה",
@@ -230,15 +230,15 @@ def check_claims(request: dict, outcome: dict, items: list[dict]) -> list[dict]:
                         err("claim_false", f"{where}: {field} is not known.")
                     elif code == "fewer_rides" and any((_num(request, o, field) is not None and _num(request, o, field) < mine)
                                                        for o in after):
-                        err("claim_false", f"{where}: a trainee placed after them has fewer rides.")
+                        err("claim_false", f"{where}: a trainee placed after them has fewer cases.")
                     elif code == "long_since_ride" and any((_num(request, o, field) or -1) > mine for o in after):
-                        err("claim_false", f"{where}: a trainee placed after them waited longer since a ride.")
+                        err("claim_false", f"{where}: a trainee placed after them waited longer since a case.")
             elif code == "waited_on_boarding":
                 if need(f"people.{sid}.boarding_only") and not people[sid].get("boarding_only"):
                     err("claim_false", f"{where}: no boarding-order places without a seat are recorded.")
-            elif code == "first_shift":
-                if need(f"people.{sid}.alerts") and "first_shift" not in people[sid].get("alerts", []):
-                    err("claim_false", f"{where}: not a first shift.")
+            elif code == "attendance_pending":
+                if need(f"people.{sid}.attendance_pending") and not people[sid].get("attendance_pending"):
+                    err("claim_false", f"{where}: no shift with pending attendance is recorded.")
             elif code == "guidance":
                 grefs = [r[len("guidance."):] for r in refs if r.startswith("guidance.")]
                 if not grefs:

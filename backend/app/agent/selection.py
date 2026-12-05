@@ -4,7 +4,7 @@
                ↑          └──(errors, under 3 tries)┘
                           └──(3 tries)──────────────→ END   not accepted: the caller keeps the places open
 
-propose  one Claude call (app.agent.llm, structured JSON, prompt select_v2): for each shift in scope, which
+propose  one Claude call (app.agent.llm, structured JSON, prompt select_v3): for each shift in scope, which
          candidates take which free places (per ambulance, so mentor–trainee pairing is possible), a reason for every
          person seated and every person left out, and the order of new boarding-order entries for evening trainees.
 check    code (`validate_answer`): hard constraints, coverage, completeness, and every factual claim in the reasons
@@ -29,7 +29,7 @@ from app.agent.pipeline import message
 from app.agent.validate import MAX_ATTEMPTS
 
 PROMPTS = Path(__file__).parent / "prompts"
-SELECT_PROMPT = "select_v2"
+SELECT_PROMPT = "select_v3"
 
 
 def _obj(properties: dict) -> dict:
