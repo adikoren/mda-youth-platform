@@ -3,10 +3,13 @@
 Revision ID: 0004
 Revises: 0003
 
-Roll-forward first. Downgrade only drops these three columns: no account, identity or session row is deleted, but
-sessions created with Remember Me lose their absolute end, so they fall back to the idle timeout alone until they
-expire. Existing sessions are backfilled as Remember Me sessions ending 30 days after they were created, which keeps
-them signed in as before, apart from the 30-day absolute limit.
+Existing sessions are NOT changed. They keep their original policy (30 days of inactivity, no absolute end): expires_at
+stays NULL for every row that exists before this migration, and remember is false for them. The new lifetimes apply
+only to sessions created by a login after the upgrade.
+
+Downgrade drops the three columns. Every session then falls back to the original policy: nothing is deleted or
+revoked, but sessions created under Remember Me after the upgrade are kept for 30 days of inactivity instead of 12
+hours. That is a weaker policy, not data loss, so the downgrade is a rollback path, not a routine step.
 """
 import sqlalchemy as sa
 from alembic import op
@@ -18,10 +21,9 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("sessions", sa.Column("remember", sa.Boolean(), nullable=False, server_default=sa.text("true")))
+    # No backfill: existing rows get remember = false and expires_at = NULL, i.e. the original policy.
+    op.add_column("sessions", sa.Column("remember", sa.Boolean(), nullable=False, server_default=sa.text("false")))
     op.add_column("sessions", sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True))
-    # Exactly 720 hours: a day-based interval drifts by an hour across a daylight-saving change.
-    op.execute("UPDATE sessions SET expires_at = created_at + INTERVAL '720 hours' WHERE expires_at IS NULL")
     op.add_column("oauth_states", sa.Column("remember", sa.Boolean(), nullable=False, server_default=sa.text("false")))
 
 

@@ -144,8 +144,12 @@ login, and it is carried through Google sign-in (`/api/auth/google/start?remembe
 The lifetime is enforced on the server (`session_is_live`). A cookie that outlives the server-side session does
 nothing. Settings: `MDA_SESSION_REMEMBER_DAYS` (30), `MDA_SESSION_SHORT_HOURS` (12).
 
-**Decisions in this release, for the owner to confirm:**
-- The 12-hour "normal" session is a starting value. It is a configuration change, not a code change.
+**Existing sessions are not changed.** A session created before this release keeps its original policy (30 days of
+inactivity, no absolute end). The new lifetimes apply only to sessions created by a login after the upgrade, when
+the person makes their Remember Me choice. Nothing is extended or invalidated automatically.
+
+**Decisions in this release (approved):**
+- The 12-hour "normal" session is a configuration value (`MDA_SESSION_SHORT_HOURS`).
 - Remember Me sessions also end 30 days after sign-in even when used. This is stricter than the earlier rule
   ("30 days of inactivity"), and it matches "up to 30 days" in the product requirement.
 - Manager accounts use the same policy. Stricter rules for managers (a shorter remember-me window, or a password

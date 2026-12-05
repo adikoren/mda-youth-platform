@@ -150,21 +150,34 @@ def test_google_sign_in_with_remember_me_gives_a_30_day_session(world, clock, go
 
 # ---------- migration 0004: upgrade and downgrade keep every account and session ----------
 
-def test_migration_0004_round_trip_keeps_accounts_and_sessions(world, clock, db, engine):
+def test_existing_sessions_keep_their_original_policy_through_the_upgrade(world, clock, db, engine):
+    """Sessions that exist before 0004 are not converted, extended or invalidated: they keep 30 days of inactivity
+    and no absolute end. Also checks the round trip of the migration (downgrade then upgrade)."""
+    from app.accounts.models import AuthSession
+    from app.accounts.security import new_token, token_hash
     clock.set(at("2026-10-12", "21:00"))
-    sign_in()
+    user = db.scalar(select(User).where(User.email == THU))
+    token = new_token()
+    now = clock.now()
+    db.add(AuthSession(token_hash=token_hash(token), user_id=user.id, created_at=now, last_activity_at=now))
     db.commit()
-    users_before = db.query(User).count()
-    db.commit()  # end the read transaction before the migration alters tables
     cfg = Config(os.path.join(BACKEND_DIR, "alembic.ini"))
     cfg.set_main_option("script_location", os.path.join(BACKEND_DIR, "migrations"))
+    users_before = db.query(User).count()
+    db.commit()  # end the read transaction before the migration alters tables
     with engine.begin() as conn:
         cfg.attributes["connection"] = conn
         command.downgrade(cfg, "0003")
-        conn.execute(text("SELECT count(*) FROM sessions")).scalar_one()
         command.upgrade(cfg, "head")
     with engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM users")).scalar() == users_before
-        # Sessions created before the upgrade get the 30-day absolute end (created_at + 30 days) and remember = true.
-        row = conn.execute(text("SELECT remember, expires_at - created_at FROM sessions LIMIT 1")).first()
-        assert row[0] is True and row[1] == timedelta(days=30)
+        row = conn.execute(text("SELECT remember, expires_at FROM sessions LIMIT 1")).first()
+        assert row[0] is False and row[1] is None  # original policy, nothing backfilled
+    # Still live after 29 days of use, and live 29 days later as well: the original 30-day idle rule, not a 30-day cap.
+    c = with_cookie(token)
+    clock.set(now + timedelta(days=29))
+    assert c.get("/api/auth/me").status_code == 200
+    clock.set(now + timedelta(days=58))
+    assert c.get("/api/auth/me").status_code == 200
+    clock.set(now + timedelta(days=89, minutes=1))
+    assert c.get("/api/auth/me").status_code == 401  # idle for 30 days
