@@ -2,8 +2,8 @@
 /api/manage/days/{id}/proposals) stores a queued row and the state of the draft at that moment; the worker
 (run_next_queued) builds it. Nothing here touches the draft.
 
-Approved flow (D-92): kind "fill", built in code by app/agent/fill.py (fill vacancies only; contested places go to
-the manager as choices). No model is called. The earlier LLM flow (kind "full": graph.run_graph, order → crews →
+Approved flow (D-92, D-93): kind "fill", built by app/agent/fill.py: vacancies only; when candidates compete, the
+agent (app/agent/selection.py: Claude through LangGraph) orders them and code fills the places. The earlier LLM flow (kind "full": graph.run_graph, order → crews →
 validate) is retired: run_proposal is kept for reference and its pure tests, and a queued "full" proposal now fails
 with "retired"."""
 import uuid
@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.access.context import Actor, load_actor
 from app.agent.candidates import get_day_candidates, require_agent_access
-from app.agent.llm import LLM, AgentError
+from app.agent.llm import LLM, AgentError, get_llm
 from app.agent.models import ScheduleProposal
 from app.agent.graph import run_graph
 from app.agent.pipeline import PROMPT_VERSIONS
@@ -44,9 +44,10 @@ def start_proposal(db: Session, actor: Actor, day_id: uuid.UUID, instructions: s
     return proposal
 
 
-def run_fill(db: Session, proposal_id: uuid.UUID, now: datetime) -> ScheduleProposal:
-    """Build a fill proposal (D-92) as the manager who asked: their scope, their view. Code only."""
-    from app.agent.fill import build_plan, pending_choices
+def run_fill(db: Session, proposal_id: uuid.UUID, now: datetime, llm_factory=None) -> ScheduleProposal:
+    """Build a fill proposal (D-92, D-93) as the manager who asked: their scope, their view. The model is called only
+    when candidates compete for places; `candidates` and `id_map` keep exactly what it received."""
+    from app.agent.fill import build_plan, open_choices
     proposal = db.get(ScheduleProposal, proposal_id)
     actor = load_actor(db, proposal.created_by_id, now)
     proposal.status = "running"
@@ -55,7 +56,7 @@ def run_fill(db: Session, proposal_id: uuid.UUID, now: datetime) -> ScheduleProp
     db.commit()
     try:
         day = get_day(db, proposal.activity_day_id)
-        payload, fp = build_plan(db, actor, day, now)
+        payload, fp, agent = build_plan(db, actor, day, now, llm_factory, proposal.manager_instructions)
     except AppError as e:
         db.rollback()
         proposal = db.get(ScheduleProposal, proposal_id)
@@ -64,9 +65,14 @@ def run_fill(db: Session, proposal_id: uuid.UUID, now: datetime) -> ScheduleProp
         return proposal
     proposal.payload = payload
     proposal.fingerprint = fp
+    if agent is not None:
+        proposal.candidates = agent["request"]   # exactly what reached the model (short ids)
+        proposal.id_map = {"people": agent["id_map"]}
+        proposal.model = agent.get("model")
+        proposal.prompt_versions = {"select": agent["prompt"]} if agent.get("model") else {}
     proposal.validation = {"ok": True, "errors": [], "warnings": payload["warnings"],
-                           "pending_choices": pending_choices(payload)}
-    proposal.attempts = 1
+                           "open_choices": open_choices(payload)}
+    proposal.attempts = (agent or {}).get("attempts", 1) or 1
     proposal.status = "ready"
     proposal.finished_at = now
     db.commit()
@@ -123,7 +129,7 @@ def _fail(proposal: ScheduleProposal, code: str, detail: str, now: datetime) -> 
 STALE_AFTER = timedelta(minutes=15)
 
 
-def run_next_queued(db: Session, now: datetime) -> uuid.UUID | None:
+def run_next_queued(db: Session, now: datetime, llm_factory=get_llm) -> uuid.UUID | None:
     """One worker pass: fail proposals stuck in "running" (the worker stopped mid-run), then claim the oldest
     queued proposal (SKIP LOCKED, so two workers never take the same one) and build it. Returns its id."""
     for stuck in db.scalars(select(ScheduleProposal).where(ScheduleProposal.status == "running",
@@ -136,7 +142,7 @@ def run_next_queued(db: Session, now: datetime) -> uuid.UUID | None:
         db.rollback()
         return None
     if proposal.kind == "fill":
-        run_fill(db, proposal.id, now)
+        run_fill(db, proposal.id, now, llm_factory)
         return proposal.id
     # Retired kinds (the LLM "full" flow, the never-built "replacement"): fail cleanly, call nothing.
     _fail(proposal, "retired", proposal.kind, now)

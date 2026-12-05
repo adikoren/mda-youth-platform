@@ -6,6 +6,7 @@ from app.access.dependencies import csrf_protect
 from app.accounts.router import router as auth_router
 from app.admin.router import admin as admin_router
 from app.agent.router import router as agent_router
+from app.cards.router import router as cards_router
 from app.admin.router import router as people_router
 from app.core.errors import AppError, app_error_handler
 from app.mentoring.router import router as journal_router
@@ -28,7 +29,7 @@ def create_app() -> FastAPI:
 
     app.add_exception_handler(RequestValidationError, validation_handler)
     for r in (auth_router, registration_router, schedule_router, manage_router, people_router, admin_router, journal_router,
-              push_router, temporary_router, signups_router, auth_extra_router, agent_router):
+              push_router, temporary_router, signups_router, auth_extra_router, agent_router, cards_router):
         app.include_router(r)
 
     @app.get("/api/health")

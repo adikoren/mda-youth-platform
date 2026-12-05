@@ -2,6 +2,7 @@ import { useParams } from "react-router-dom";
 import { api, type ShiftKind } from "../api";
 import { LEVEL, SHIFT, fmtDate } from "../he";
 import { LevelBadge, Loading, Shell, WhatsAppLink, useLoad } from "../ui";
+import { CardNotes } from "./CardNotes";
 
 // Personal profile. The server decides who may see it (self, Admin, Youth Manager, or a Day Manager for people
 // on a date they manage); anyone else gets "לא נמצא". Back returns to the page the user came from.
@@ -70,6 +71,7 @@ export function ProfilePage() {
         <DatedList title="ביטל/ה לאחר פרסום" items={d.late_cancellations ?? []} />
         <DatedList title="בסדר עלייה ללא שיבוץ" items={d.boarding_only ?? []} />
       </section>
+      <CardNotes userId={d.id} />
     </Shell>
   );
 }

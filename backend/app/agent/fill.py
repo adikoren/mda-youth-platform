@@ -1,8 +1,8 @@
-"""The approved scheduling-proposal flow (D-92): fill vacancies only, and leave every choice between people to the
-manager. Code only; no model is called and nothing is ranked.
+"""Scheduling proposals (D-92, D-93): fill the vacancies of one date, and let the agent choose between competing
+candidates. The manager reviews the finished proposal, applies it to the draft, edits and publishes by hand.
 
 Scope, from the date (not from the day kind):
-    Sunday-Friday   the evening shift alone
+    Sunday-Friday   the evening shift alone (an existing reinforcement seat still blocks the evening, D-91)
     Saturday        morning and evening together, coordinated
 
 What a proposal does:
@@ -12,17 +12,20 @@ What a proposal does:
        account, an ambulance over capacity) without changing them.
     3. Counts the free places in the active ambulances of the target shifts.
     4. Lists the eligible candidates: in the shift's pool (D-20), active, with a level, not already seated there,
-       and not blocked by a double-shift rule (D-91; an existing reinforcement seat counts against the evening).
-    5. No competition (everyone eligible fits): everyone is placed. Saturday: someone available for both shifts
-       goes to the shift with more free places, which is allowed because nobody is left out.
-       Competition (more eligible people than places): nobody is placed in that shift; the manager chooses up to
-       the number of places from the candidate list. On Saturday, when the two shifts cannot hold everyone, both
-       shifts become choices, and a person may be chosen for one of them only (unless approved for both).
-    6. Places left free are listed as unfilled; a partial proposal is a normal, ready proposal.
+       and not blocked by a double-shift rule (D-91).
+    5. No competition (everyone eligible fits): everyone is placed, without a model. Saturday: someone available
+       for both shifts goes to the shift with more free places, which is allowed because nobody is left out.
+       Competition (more eligible people than places): the agent (app/agent/selection.py, Claude through
+       LangGraph) orders the candidates of each contested shift, using their participation history, active card
+       guidance and the manager's circumstances; code then fills the places (allocate: level order mentor → youth →
+       trainee, trainees already on the boarding order first, one Saturday shift per person unless approved).
+       If the agent is unavailable or its answer never passes the checks, the contested places stay open and the
+       proposal says why (a usable partial proposal).
+    6. Places left free are listed as unfilled, with the reason; a partial proposal is a normal, ready proposal.
 
 Placement inside a shift is mechanical, not a judgment about people: mentors first, one per ambulance that has no
 mentor, then everyone else to the ambulance with the most free places (D-70 ambulance order breaks ties).
-The manager reviews, applies (additive, apps/agent/apply.py), edits and publishes by hand."""
+The manager may still replace the selection of a shift (choose), and applies (additive, app/agent/apply.py)."""
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, time
@@ -33,7 +36,7 @@ from sqlalchemy.orm import Session
 from app.access.context import Actor
 from app.accounts.models import User
 from app.agent.candidates import get_day_candidates, require_agent_access
-from app.core.errors import bad_request
+from app.core.errors import AppError, bad_request
 from app.core.timeutil import SATURDAY, local_weekday
 from app.days.models import ActivityDay, Shift
 from app.scheduling.exceptions import PAIR_TEXT, approved_pairs, pair_of
@@ -265,8 +268,17 @@ def existing_flags(state: DayState, kinds: list[str]) -> list[dict]:
 
 # ---------------- the plan ----------------
 
-def build_plan(db: Session, actor: Actor, day: ActivityDay, now: datetime) -> tuple[dict, dict]:
-    """(payload, fingerprint) for a fill proposal of this date. Read-only."""
+UNFILLED_TEXT = {
+    "no_candidates": "אין עוד מועמדים זמינים למקומות הפנויים",
+    "agent_unavailable": "הסוכן לא בחר בין המועמדים; המקומות נשארו פנויים לבחירת המנהל/ת",
+    "level_or_rule": "המקומות נשארו פנויים",
+}
+
+
+def build_plan(db: Session, actor: Actor, day: ActivityDay, now: datetime, llm_factory=None,
+               instructions: str | None = None) -> tuple[dict, dict, dict | None]:
+    """(payload, fingerprint, agent record) for a fill proposal of this date. Read-only for the schedule. The agent
+    record is what reached the model (short ids only) and how it answered, or None when no model was needed."""
     require_agent_access(actor, day)
     state = load_state(db, day)
     kinds = [k for k in target_kinds(day) if k in state.shifts]
@@ -289,7 +301,7 @@ def build_plan(db: Session, actor: Actor, day: ActivityDay, now: datetime) -> tu
                             "seated": [str(u) for u in state.seats[shift.id].get(sl.slot_key, [])]}
                            for sl in [s for s in state.slots if s.shift_id == shift.id]],
             "eligible": [str(u) for u in el], "excluded": excluded,
-            "choice": None, "placements": [], "unfilled": []}
+            "choice": None, "placements": [], "unfilled": [], "unfilled_reason": None}
 
     def fill_all(assign: dict[str, list[uuid.UUID]]) -> None:
         for kind, newcomers in assign.items():
@@ -297,15 +309,12 @@ def build_plan(db: Session, actor: Actor, day: ActivityDay, now: datetime) -> tu
             shifts_out[kind]["placements"] = [{**p, "source": "fill"} for p in placements]
             shifts_out[kind]["unfilled"] = unfilled
 
-    def open_choice(kind: str) -> None:
-        s = shifts_out[kind]
-        s["choice"] = {"places": s["vacancies"], "candidates": [str(u) for u in eligible[kind]], "selected": None}
-        _, s["unfilled"] = place(state, state.shifts[kind], [])
-
+    agent = None
+    contested: list[str] = []
     if mode == "weekday_evening":
         s = shifts_out["evening"]
         if len(eligible["evening"]) > s["vacancies"] > 0:
-            open_choice("evening")
+            contested = ["evening"]
         else:
             fill_all({"evening": eligible["evening"] if s["vacancies"] else []})
     else:
@@ -323,14 +332,18 @@ def build_plan(db: Session, actor: Actor, day: ActivityDay, now: datetime) -> tu
                     to_m.append(u)
             fill_all({"morning": to_m, "evening": to_e})
         else:
-            for kind in kinds:
-                if shifts_out[kind]["vacancies"] > 0 and eligible[kind]:
-                    open_choice(kind)
-                else:
-                    fill_all({kind: []})
+            contested = [k for k in kinds if shifts_out[k]["vacancies"] > 0 and eligible[k]]
+            fill_all({k: [] for k in kinds if k not in contested})
+    if contested:
+        agent = agent_select(db, actor, day, state, contested, eligible, shifts_out, now, llm_factory, instructions)
 
     for kind in kinds:
-        warnings += mentor_warnings(state, state.shifts[kind], shifts_out[kind]["placements"])
+        s = shifts_out[kind]
+        if s["unfilled"] and s["unfilled_reason"] is None:
+            s["unfilled_reason"] = "no_candidates"
+        if s["unfilled_reason"]:
+            s["unfilled_message"] = UNFILLED_TEXT[s["unfilled_reason"]]
+        warnings += mentor_warnings(state, state.shifts[kind], s["placements"])
 
     payload = {
         "version": 2, "mode": mode, "date": day.local_date.isoformat(),
@@ -339,8 +352,131 @@ def build_plan(db: Session, actor: Actor, day: ActivityDay, now: datetime) -> tu
         "warnings": warnings,
         "boarding": [{"user_id": str(u), "shift": k, "position": p} for u, k, p in state.boarding],
         "people": people_facts(db, actor, day, state, now),
+        "agent": {k: v for k, v in (agent or {"status": "not_needed"}).items() if k != "request"},
     }
-    return payload, fingerprint(state)
+    return payload, fingerprint(state), agent
+
+
+AGENT_TEXT = {
+    "agent_off": "הסוכן אינו מופעל בשרת",
+    "refused": "המודל סירב לבחור בין המועמדים",
+    "invalid_answer": "תשובת הסוכן לא עברה את הבדיקות גם אחרי שלושה ניסיונות",
+}
+
+
+def model_request(db: Session, actor: Actor, day: ActivityDay, state: DayState, contested: list[str],
+                  eligible: dict[str, list[uuid.UUID]], shifts_out: dict, now: datetime
+                  ) -> tuple[dict, dict[str, uuid.UUID]]:
+    """Exactly what the model receives (short ids only, no names, no sensitive notes, no mentor feedback), and the
+    server-side map back to user ids."""
+    from app.cards.service import scheduling_guidance
+    facts = get_day_candidates(db, actor, day.id, now)
+    short = {uid: sid for sid, uid in facts.ids.items()}
+    wanted: set[uuid.UUID] = set()
+    shifts_req = []
+    for kind in contested:
+        shift = state.shifts[kind]
+        el = set(eligible[kind])
+        fixed = [u for u, k, _ in state.boarding if k == kind and u in el and level_of(state, u) == "trainee"]
+        rank = [u for u in eligible[kind] if u not in fixed and u in short]
+        wanted |= set(rank) | set(fixed)
+        seated = [u for users in state.seats[shift.id].values() for u in users]
+        no_mentor = sum(1 for sl in ambulance_order(state, shift)
+                        if not any(level_of(state, u) == "mentor" for u in state.seats[shift.id].get(sl.slot_key, []))
+                        and level_of(state, sl.operator_user_id) != "mentor")
+        shifts_req.append({
+            "kind": kind, "free_places": shifts_out[kind]["vacancies"], "ambulances_without_mentor": no_mentor,
+            "already_seated": {lvl: sum(1 for u in seated if level_of(state, u) == lvl) for lvl in LEVEL_ORDER},
+            "rank": sorted((short[u] for u in rank), key=_short_key),
+            "trainees_already_on_boarding_order": [short[u] for u in fixed if u in short]})
+    guidance = scheduling_guidance(db, actor, day, wanted, now)
+    people_req = {}
+    for u in sorted(wanted, key=lambda x: _short_key(short[x])):
+        f = dict(facts.payload["people"][short[u]])
+        days = f.pop("days_since_last_shift", None)
+        f["last_participation_days_ago"] = days if days is not None else "unknown"
+        f["registered"] = {}
+        f["arrival"] = {}
+        for kind in contested:
+            e = state.pools[state.shifts[kind].id].get(u)
+            if e is not None:
+                f["registered"][kind] = "self" if e.self_available or e.via_evening else "manager_added"
+                if e.arrival_time is not None:
+                    f["arrival"][kind] = e.arrival_time.strftime("%H:%M")
+        f["guidance"] = guidance.get(u, [])
+        people_req[short[u]] = f
+    request = {"date": day.local_date.isoformat(), "saturday": local_weekday(day.local_date) == SATURDAY,
+               "shifts": shifts_req, "people": people_req}
+    if len(contested) == 2:
+        both = set(eligible["morning"]) & set(eligible["evening"])
+        flexible = {u for u in both if (u, "morning_evening") not in state.approvals}
+        request["may_go_to_either_shift"] = sorted((short[u] for u in flexible if u in short), key=_short_key)
+    return request, {short[u]: u for u in wanted}
+
+
+def _short_key(sid: str) -> tuple:
+    return "myt".index(sid[0]), int(sid[1:])
+
+
+def agent_select(db: Session, actor: Actor, day: ActivityDay, state: DayState, contested: list[str],
+                 eligible: dict[str, list[uuid.UUID]], shifts_out: dict, now: datetime, llm_factory,
+                 instructions: str | None) -> dict:
+    """The agent orders the contested candidates; code allocates the places. On any failure the contested places
+    stay open with the reason (a partial proposal), and nothing else changes."""
+    from app.agent.llm import AgentError
+    from app.agent.selection import SELECT_PROMPT, allocate, run_selection
+    request, id_map = model_request(db, actor, day, state, contested, eligible, shifts_out, now)
+    record = {"request": request, "id_map": {k: str(v) for k, v in id_map.items()}, "prompt": SELECT_PROMPT}
+
+    def leave_open(code: str, errors: list | None = None) -> dict:
+        for kind in contested:
+            s = shifts_out[kind]
+            s["choice"] = {"places": s["vacancies"], "candidates": [str(u) for u in eligible[kind]],
+                           "selected": None, "by": None, "ranking": []}
+            _, s["unfilled"] = place(state, state.shifts[kind], [])
+            s["unfilled_reason"] = "agent_unavailable"
+        return {**record, "status": "failed", "code": code, "message": AGENT_TEXT.get(code, AGENT_TEXT["refused"]),
+                "errors": errors or []}
+
+    try:
+        llm = llm_factory() if llm_factory else None
+        if llm is None:
+            raise AgentError("agent_off")
+        record["model"] = llm.model
+        result = run_selection(llm, request, instructions)
+    except AgentError as e:
+        return leave_open(e.code)
+    record["attempts"] = result.attempts
+    if not result.ok:
+        return leave_open("invalid_answer", result.errors)
+
+    answer = result.answer
+    level = {sid: request["people"][sid]["level"] for sid in request["people"]}
+    order = {s["kind"]: [r["id"] for r in s["ranking"]] for s in answer["shifts"]}
+    fixed = {s["kind"]: s["trainees_already_on_boarding_order"] for s in request["shifts"]}
+    flexible = set(request.get("may_go_to_either_shift", []))
+    prefs = {p["id"]: p["shift"] for p in answer.get("shift_preference", [])}
+    both_ok = {sid for sid, u in id_map.items() if (u, "morning_evening") in state.approvals}
+    seats = allocate(contested, {k: shifts_out[k]["vacancies"] for k in contested}, level, order, fixed,
+                     flexible, prefs, both_ok)
+    reasons = {s["kind"]: s["ranking"] for s in answer["shifts"]}
+    for kind in contested:
+        s = shifts_out[kind]
+        chosen = [id_map[sid] for sid in seats[kind]]
+        placements, s["unfilled"] = place(state, state.shifts[kind], chosen)
+        s["placements"] = [{**p, "source": "agent"} for p in placements]
+        s["choice"] = {"places": s["vacancies"], "candidates": [str(u) for u in eligible[kind]],
+                       "selected": [str(u) for u in chosen], "by": "agent",
+                       "boarding_order_first": [str(id_map[sid]) for sid in fixed.get(kind, [])],
+                       "ranking": [{"user_id": str(id_map[r["id"]]), "reason": r["reason"],
+                                    "uncertain": bool(r.get("uncertain"))} for r in reasons[kind]]}
+        if s["unfilled"]:
+            s["unfilled_reason"] = "level_or_rule" if any(str(u) not in s["choice"]["selected"]
+                                                           for u in eligible[kind]) else "no_candidates"
+    return {**record, "status": "ok",
+            "shift_preference": [{"user_id": str(id_map[p["id"]]), "shift": p["shift"], "reason": p["reason"]}
+                                 for p in answer.get("shift_preference", [])],
+            "notes_for_manager": answer.get("notes_for_manager", [])}
 
 
 def people_facts(db: Session, actor: Actor, day: ActivityDay, state: DayState, now: datetime) -> dict:
@@ -365,12 +501,15 @@ def people_facts(db: Session, actor: Actor, day: ActivityDay, state: DayState, n
 
 # ---------------- manager choices ----------------
 
-def pending_choices(payload: dict) -> list[str]:
+def open_choices(payload: dict) -> list[str]:
+    """Contested shifts nobody chose for (the agent was unavailable). Informational: apply is not blocked, the
+    places simply stay free unless the manager chooses here or edits the draft."""
     return [s["kind"] for s in payload.get("shifts", []) if s.get("choice") and s["choice"]["selected"] is None]
 
 
 def choose(db: Session, payload: dict, day: ActivityDay, kind: str, user_ids: list[uuid.UUID]) -> dict:
-    """The manager's selection for one contested shift. Returns the updated payload (placements recomputed)."""
+    """The manager's own selection for one contested shift, replacing the agent's (or filling places the agent left
+    open). Returns the updated payload (placements recomputed)."""
     from app.core.errors import conflict
     shift_out = next((s for s in payload["shifts"] if s["kind"] == kind), None)
     if shift_out is None or not shift_out.get("choice"):
@@ -395,8 +534,11 @@ def choose(db: Session, payload: dict, day: ActivityDay, kind: str, user_ids: li
                 raise conflict("double_shift_needs_approval", PAIR_TEXT[pair], {"pair": pair, "user_id": u})
     placements, unfilled = place(state, state.shifts[kind], [uuid.UUID(u) for u in picked])
     choice["selected"] = picked
+    choice["by"] = "manager"
     shift_out["placements"] = [{**p, "source": "choice"} for p in placements]
     shift_out["unfilled"] = unfilled
+    shift_out["unfilled_reason"] = "level_or_rule" if unfilled else None
+    shift_out["unfilled_message"] = UNFILLED_TEXT["level_or_rule"] if unfilled else None
     payload["warnings"] = [w for w in payload["warnings"] if w["shift"] != kind] + \
         mentor_warnings(state, state.shifts[kind], placements)
     return payload

@@ -1,7 +1,8 @@
-"""The approved scheduling-proposal flow (D-92): an explicit "Generate proposal", evening only on Sunday-Friday,
+"""The scheduling-proposal flow (D-92, D-93): an explicit "Generate proposal", evening only on Sunday-Friday,
 morning and evening together on Saturday, existing seats and the boarding order kept, vacancies filled only,
-contested places chosen by the manager, unfilled places marked, exception approvals respected, an additive
-all-or-nothing apply that never publishes, and a clear conflict when anything changed since the proposal."""
+unfilled places marked, exception approvals respected, an additive all-or-nothing apply that never publishes, and a
+clear conflict when anything changed since the proposal. Here the agent is switched off (the test default), so
+contested places stay open with the reason; the agent's own choices are tested in test_agent_selection.py."""
 import pytest
 from sqlalchemy import select
 
@@ -170,25 +171,25 @@ def test_rule_problems_in_existing_seats_are_flagged_and_left_alone(world, db, t
     assert world.uid("thu_youth") in crew(c, world, THU, "reinforcement")[reinf["slots"][0]["slot_key"]]
 
 
-# ---------------- competition goes to the manager ----------------
+# ---------------- agent switched off: a partial proposal; the manager may still choose ----------------
 
-def test_contested_places_are_a_list_for_the_manager(world, db, thursday):
+def test_without_the_agent_contested_places_stay_open_and_apply_is_not_blocked(world, db, thursday):
     c = thu_mgr()
     for sl in shift(thursday, "evening")["slots"]:
         set_capacity(c, sl["slot_key"], 1)
     p = generate(c, world, THU, db)
     ev = evening_of(p)
     assert ev["placements"] == [] and ev["choice"]["places"] == 2 and ev["choice"]["selected"] is None
-    assert len(ev["choice"]["candidates"]) == 4 and p["pending_choices"] == ["evening"]
-    r = c.post(f"/api/manage/proposals/{p['id']}/apply")
-    assert r.status_code == 409 and r.json()["code"] == "choices_pending"
+    assert len(ev["choice"]["candidates"]) == 4 and p["open_choices"] == ["evening"]
+    assert ev["unfilled_reason"] == "agent_unavailable" and p["proposal"]["agent"]["code"] == "agent_off"
     url = f"/api/manage/proposals/{p['id']}/choices"
     three = [world.uid(k) for k in ("thu_mentor", "thu_youth", "thu_trainee")]
     assert c.post(url, {"shift": "evening", "user_ids": three}).json()["code"] == "too_many_chosen"
     assert c.post(url, {"shift": "evening", "user_ids": [world.uid("mon_vol")]}).json()["code"] == "not_a_candidate"
     chosen = [world.uid("thu_trainee"), world.uid("thu_mentor")]
     r = c.post(url, {"shift": "evening", "user_ids": chosen})
-    assert r.status_code == 200 and placed(r.json()) == set(chosen) and r.json()["pending_choices"] == []
+    assert r.status_code == 200 and placed(r.json()) == set(chosen) and r.json()["open_choices"] == []
+    assert evening_of(r.json())["choice"]["by"] == "manager"
     assert c.post(f"/api/manage/proposals/{p['id']}/apply").json()["seats_added"] == 2
     assert {u for users in crew(c, world, THU).values() for u in users} == set(chosen)
 
@@ -247,11 +248,11 @@ def test_saturday_covers_both_shifts_and_places_a_double_registrant_once(world, 
     assert sat_mgr().post(f"/api/manage/proposals/{p['id']}/apply").status_code == 200
 
 
-def test_saturday_competition_is_chosen_per_shift_and_one_shift_per_person(world, db, saturday):
+def test_saturday_manual_choice_is_one_shift_per_person(world, db, saturday):
     c = sat_mgr()
     set_capacity(c, shift(saturday, "morning")["slots"][0]["slot_key"], 1)  # morning 1, evening 1, three people
     p = generate(c, world, SAT, db)
-    assert p["pending_choices"] == ["morning", "evening"]
+    assert p["open_choices"] == ["morning", "evening"]
     assert placed(p, "morning") == set() and placed(p, "evening") == set()
     url = f"/api/manage/proposals/{p['id']}/choices"
     assert c.post(url, {"shift": "morning", "user_ids": [world.uid("mon_vol")]}).status_code == 200

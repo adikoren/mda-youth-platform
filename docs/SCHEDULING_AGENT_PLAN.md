@@ -1,37 +1,80 @@
 # Scheduling-proposal agent: implementation plan (revised)
 
-> **Current state (2026-11-28): the approved flow is D-92 + D-91 in `docs/DECISIONS.md`.** The confirmed
-> requirements below replace R-3, R-4, the LLM steps (3–4) and the replacing apply of Step 6. Sections further down
-> are kept as history of the 2026-11-02 plan.
+> **Current state (2026-12-05): the approved flow is D-91 + D-92 + D-93, with the card notes of D-94, in
+> `docs/DECISIONS.md`.** The agent now chooses between competing candidates itself; the manager reviews the finished
+> proposal afterwards, edits it if needed, applies it and publishes by hand. This replaces requirement 5 of
+> 2026-11-28 ("the manager chooses from a list"). Sections further down are kept as history of the 2026-11-02 plan.
 
-## Confirmed requirements (Adi, 2026-11-28)
+## Confirmed requirements (Adi, 2026-11-28, updated 2026-12-05)
 
 | # | Requirement | Where |
 |---|---|---|
-| 1 | Proposal generation starts only when the manager clicks "Generate proposal". | `POST /api/manage/days/{id}/proposals` → worker |
+| 1 | Proposal generation starts only when the manager clicks "Generate proposal". Optional per-run circumstances (free text) go with it. | `POST /api/manage/days/{id}/proposals` → worker |
 | 2 | Sunday–Friday: one evening shift at a time. Reinforcement is out of scope, but an existing reinforcement seat counts when checking evening eligibility. | `fill.target_kinds`, `fill.eligibility` |
 | 3 | Saturday: morning and evening together, coordinated. | `fill.build_plan` (mode `saturday`) |
-| 4 | Keep every existing assignment, trainee seats included, and every boarding-order entry. Fill vacancies only. Flag rule-breaking existing seats without changing them. Applying a proposal never triggers the D-88 rebuild. | `fill.existing_flags`, `apply.apply_proposal` |
-| 5 | When eligible volunteers compete for limited places, the manager chooses from a list. No autonomous ranking or selection, by the LLM or by code. | `choice` per shift, `POST /proposals/{id}/choices` |
+| 4 | Keep every existing assignment, trainee seats included, and every boarding-order entry. Fill vacancies only. Flag rule-breaking existing seats without changing them. Applying a proposal never triggers the D-88 rebuild; a deliberate boarding-order edit by the manager still does. | `fill.existing_flags`, `apply.apply_proposal` |
+| 5 | **When eligible volunteers compete for limited places, the agent chooses** (Claude through LangGraph orders the candidates with a reason each; code fills the places). The manager does not have to choose before applying; they review afterwards and may replace a shift's selection or edit the draft. If the agent cannot answer, the contested places stay open with the reason. | `selection.py`, `fill.agent_select`, `choice.by` |
 | 6 | Sunday–Friday decisions belong to that day's manager; Saturday decisions to the Saturday manager. | `require_agent_access`, `exceptions.can_approve` |
 | 7 | Reinforcement + evening on one date: blocked for every volunteer unless the day manager approves. | D-91 |
 | 8 | Saturday morning + evening: blocked for every volunteer unless the Saturday manager approves. | D-91 |
-| 9 | An approval is per volunteer, date and shift pair. Publishing is not an approval. | `shift_pair_exceptions`, `publish()` re-check |
-| 10 | A Saturday double registrant may be proposed for either shift by available places; competition still goes to the manager. | `fill.build_plan` |
-| 11 | Too few volunteers: a partial proposal with unfilled places marked. | `unfilled` per shift |
-| 12 | Human review and explicit apply; publication stays a separate manual action. | apply never publishes |
+| 9 | An approval is per volunteer, date and shift pair, for every level. Publishing is not an approval. | `shift_pair_exceptions`, `publish()` re-check |
+| 10 | A Saturday double registrant may be proposed for either shift without an exception (one shift only unless approved). | `fill.build_plan`, `selection.allocate` |
+| 11 | Too few volunteers, or no valid complete proposal: a usable partial proposal with the vacancies explained. | `unfilled`, `unfilled_reason`, `unfilled_message` |
+| 12 | Human review and explicit apply (atomic, revalidated, never publishes); publication stays a separate manual action. | `apply.py` |
+| 13 | Volunteer-card notes: scheduling guidance, sensitive notes with Saturday sharing, mentor feedback as "הערה של חונך". | D-94, `app/cards` |
 
 Apply re-checks permissions, registrations and pools, seats, ambulances, the boarding order, people and exception
 approvals under the day lock. Any change is a 409 `proposal_stale` for review; nothing is overwritten and nothing is
 applied partly.
 
+## Inputs to the agent (confirmed 2026-12-05) and what stays open
+
+| Input | Role |
+|---|---|
+| Eligibility and capacity | Hard constraints, enforced in code (eligibility list, `allocate`, `_assign_locked` at apply). |
+| Existing assignments and boarding-order entries | Fixed. Trainees already on the boarding order take trainee places first, in its order. |
+| Approved double-shift exceptions | Explicit authorization only (D-91); free text never grants one. |
+| Last actual participation date | A preference for mentors and youth (longer gap → preferred), not a rule. Past published seats only; future seats and cancellations do not count; missing history is sent as "unknown". |
+| Trainee history | Ride count, days since the last ride, boarding-order places without a seat, late cancellations (existing D-85 facts). |
+| Active scheduling guidance on the card | Contextual preference, all levels (D-94). Never authority to bypass a rule. |
+| Per-run circumstances | Contextual information for this run. |
+
+Code applies one approved ordering rule on top: D-70's level order inside an ambulance (mentor → youth → trainee), so
+the agent's ordering decides between people of the same level. **No numerical weights and no full precedence order
+between the preference inputs have been approved**; the prompt says so and asks the model to explain and mark
+"uncertain" when inputs conflict. Open precedence questions for Adi (none blocks the build):
+1. Last-participation gap versus active guidance, when they point to different people.
+2. Whether a mentor beyond one per ambulance should outrank a youth volunteer (today: yes, D-70 level order).
+3. Whether a trainee's waiting on the boarding order should outrank fewer rides (today: the manager's existing order
+   comes first; among the others, the model weighs both).
+
+**Exactly what reaches the model** (stored on the proposal as `candidates`; `id_map` stays on the server): the date
+and whether it is Saturday; per contested shift the free places, ambulances without a mentor, already-seated counts by
+level, the short ids to rank and the trainees already on the boarding order; Saturday's either-shift people; per
+person (short id) the level, `last_participation_days_ago` or "unknown", boarding-only and late-cancellation recency,
+alerts, trainee ride facts, self/manager registration and arrival time, and the texts of their active guidance; plus
+the manager's circumstances, fenced as information. Never: names, user ids, emails, phones, sensitive notes or their
+shares, mentor feedback. Guidance and circumstances are free text written by managers, so a name typed there would
+reach the model; the real-data decision (open question 4) still applies before any real-data use.
+
 ## Remaining work
 
-1. Board UI: "הצעה לסידור" button, proposal view (kept seats, flags, placements, unfilled places, stale warning with
-   "בנה מחדש"), candidate lists for contested places, the exception approvals screen.
-2. Decide whether to delete the retired LLM modules (`graph.py`, `pipeline.py`, `validate.py`, prompts) and the
-   `langgraph`/`anthropic` dependencies, or keep them for a future, explicitly approved explanation-only role.
-3. Step 7 (feedback, match %) needs rethinking: with no autonomous choices there is little to score.
+1. Board UI: "הצעה לסידור" button with a circumstances field, the proposal view (kept seats, flags, the agent's
+   placements with reasons and "uncertain" marks, unfilled places with reasons, stale warning with "בנה מחדש"), the
+   manager's override of a shift's selection, and the exception approvals screen. The API is complete.
+2. Real model: switch `MDA_AGENT_MODE=claude` only after the real-data decision; run an evaluation on synthetic dates.
+3. The older full-LLM modules (`graph.py`, `pipeline.py` crews/order prompts, `validate.py`) remain retired; delete
+   them when Adi decides. `selection.py` reuses `llm.py` and LangGraph.
+4. Step 7 (feedback, match %): compare the agent's selection with what the manager published.
+
+## Backlog (documented, not built)
+
+**LLM summary of shift summaries and mentor feedback in the volunteer's personal card.** Intended behavior:
+summarize progress, strengths and topics for practice across the recorded mentor feedback (journal summaries and
+case assessments); link every conclusion to its source summaries; the day manager reviews and corrects the summary;
+turning an insight into scheduling guidance needs the day manager's or an admin's explicit approval (never automatic);
+respect each source's permissions (a reader sees a summary only of what they may read); always mark a generated
+summary as generated, separate from the mentors' original feedback.
 
 ---
 

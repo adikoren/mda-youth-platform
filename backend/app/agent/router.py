@@ -1,10 +1,10 @@
-"""Scheduling-proposal API (docs/SCHEDULING_AGENT_PLAN.md, D-92). Same scope as the date's draft: the date's
+"""Scheduling-proposal API (docs/SCHEDULING_AGENT_PLAN.md, D-92, D-93). Same scope as the date's draft: the date's
 managers and admins; other managers 403, everyone else 404 (D-85).
 
 POST /days/{id}/proposals        the manager's explicit "Generate proposal"; queued, built by the worker
 GET  /days/{id}/proposals        this date's proposals, newest first
 GET  /proposals/{id}             one proposal, with names, pending choices and whether it is out of date
-POST /proposals/{id}/choices     the manager's selection for one contested shift
+POST /proposals/{id}/choices     the manager's own selection for one contested shift (replaces the agent's)
 POST /proposals/{id}/apply       additive, all or nothing, never publishes; 409 when anything changed
 POST /proposals/{id}/discard"""
 import uuid
@@ -19,7 +19,7 @@ from app.access.context import Actor
 from app.access.dependencies import get_active_actor, now_dep
 from app.agent import apply as apply_service
 from app.agent.candidates import get_day_candidates, require_agent_access
-from app.agent.fill import FINGERPRINT_TEXT, pending_choices
+from app.agent.fill import FINGERPRINT_TEXT, open_choices
 from app.agent.models import ScheduleProposal
 from app.agent.proposals import start_proposal
 from app.core.db import get_db
@@ -44,7 +44,8 @@ def proposal_out(db: Session, p: ScheduleProposal, detail: bool = True) -> dict:
         changed = apply_service.staleness(db, p)
         out["stale"] = bool(changed)
         out["changed"] = [{"part": c, "message": FINGERPRINT_TEXT[c]} for c in changed]
-        out["pending_choices"] = pending_choices(p.payload)
+        out["open_choices"] = open_choices(p.payload)
+        out["circumstances"] = p.manager_instructions
     if detail:
         out["proposal"] = p.payload
     return out
@@ -52,13 +53,15 @@ def proposal_out(db: Session, p: ScheduleProposal, detail: bool = True) -> dict:
 
 class GenerateIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    # This run's circumstances: information for the agent and the manager, never a rule or an approval.
+    circumstances: str | None = Field(None, max_length=2000)
 
 
 @router.post("/days/{day_id}/proposals", status_code=202)
 def generate(day_id: uuid.UUID, body: GenerateIn | None = None, actor: Actor = Depends(get_active_actor),
              db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
     """The explicit "Generate proposal" action. Nothing else creates proposals (R-17)."""
-    p = start_proposal(db, actor, day_id, None, now)
+    p = start_proposal(db, actor, day_id, body.circumstances if body else None, now)
     return proposal_out(db, p, detail=False)
 
 

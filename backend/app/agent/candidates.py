@@ -16,6 +16,7 @@ from app.access.context import Actor
 from app.access.policies import manages_day
 from app.accounts.models import User
 from app.core.errors import forbidden, not_found
+from app.core.timeutil import local_today
 from app.days.models import ActivityDay
 from app.mentoring.service import progress_for
 from app.scheduling import participation
@@ -61,10 +62,13 @@ def get_day_candidates(db: Session, actor: Actor, day_id: uuid.UUID, now: dateti
             ids[f"{prefix}{n}"], short[uid] = uid, f"{prefix}{n}"
 
     found = set(short)
-    last = participation.last_shift_dates(db, found, before=day.local_date)
-    boarded = participation.boarding_only(db, found, before=day.local_date)
-    cancelled = participation.late_cancellations(db, found, before=day.local_date)
-    scheduled_before = participation.ever_scheduled(db, found, before=day.local_date)
+    # Actual participation only: a published seat on a date that has not happened yet (before today) is a future
+    # assignment, not a shift. Cancelled seats never count (participation type "seated" only).
+    before = min(day.local_date, local_today(now))
+    last = participation.last_shift_dates(db, found, before=before)
+    boarded = participation.boarding_only(db, found, before=before)
+    cancelled = participation.late_cancellations(db, found, before=before)
+    scheduled_before = participation.ever_scheduled(db, found, before=before)
     progress = progress_for(db, [u for u, p in info.items() if p.level == "trainee"])
 
     def days_ago(items):

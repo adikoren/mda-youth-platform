@@ -29,7 +29,8 @@ from app.mentoring.models import MentoringSummary, Ride
 from app.notifications.models import OutboxMessage, PushSubscription
 from app.registration.models import Registration, RegistrationChoice
 from app.agent.models import ScheduleProposal
-from app.scheduling.models import ScheduleVersion, VolunteerParticipation
+from app.cards.models import CardNote, CardNoteShare
+from app.scheduling.models import ScheduleVersion, ShiftPairException, VolunteerParticipation
 
 DEMO_DOMAIN = "example.test"
 VOLUNTEER_COUNT = 240
@@ -254,11 +255,17 @@ def clean(db: Session, path: Path = DEFAULT_MANIFEST) -> dict:
         run("volunteer_participation", delete(VolunteerParticipation).where(
             VolunteerParticipation.activity_day_id.in_(day_ids)))
         run("schedule_proposals", delete(ScheduleProposal).where(ScheduleProposal.activity_day_id.in_(day_ids)))
+        run("shift_pair_exceptions", delete(ShiftPairException).where(ShiftPairException.activity_day_id.in_(day_ids)))
+        run("card_note_shares_days", delete(CardNoteShare).where(CardNoteShare.activity_day_id.in_(day_ids)))
         run("schedule_versions", delete(ScheduleVersion).where(ScheduleVersion.activity_day_id.in_(day_ids)))
         run("shifts", delete(Shift).where(Shift.id.in_(shift_ids)))
         run("activity_days", delete(ActivityDay).where(ActivityDay.id.in_(day_ids)))
     if user_ids:
         ids = [str(x) for x in user_ids]
+        notes = select(CardNote.id).where(CardNote.subject_id.in_(user_ids))
+        run("card_note_shares", delete(CardNoteShare).where(CardNoteShare.note_id.in_(notes)
+                                                           | CardNoteShare.shared_with_id.in_(user_ids)))
+        run("card_notes", delete(CardNote).where(CardNote.subject_id.in_(user_ids)))
         run("outbox", delete(OutboxMessage).where(OutboxMessage.recipient_user_id.in_(user_ids)))
         run("push_subscriptions", delete(PushSubscription).where(PushSubscription.user_id.in_(user_ids)))
         run("sessions", delete(AuthSession).where(AuthSession.user_id.in_(user_ids)))

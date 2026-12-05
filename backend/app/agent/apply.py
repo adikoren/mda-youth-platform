@@ -1,6 +1,7 @@
-"""Applying a fill proposal to the working draft (D-92): additive, all or nothing, never publishes.
+"""Applying a fill proposal to the working draft (D-92, D-93): additive, all or nothing, never publishes.
 
-Apply only adds the proposal's placements (fills and the manager's choices) to free places. It never deletes or
+Apply only adds the proposal's placements (fills, the agent's selections and the manager's own choices) to free
+places. Places the proposal left open (no candidates, or the agent was unavailable) stay free; that never blocks apply. It never deletes or
 moves a seat, never touches the boarding order, and never triggers the D-88 boarding-order rebuild, so existing
 trainee seats stay where they are. (An explicit boarding-order change by the manager still rebuilds trainee seats
 under D-88, as before.)
@@ -17,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.access.context import Actor
 from app.agent.candidates import require_agent_access
-from app.agent.fill import FINGERPRINT_TEXT, changed_parts, fingerprint, load_state, pending_choices
+from app.agent.fill import FINGERPRINT_TEXT, changed_parts, fingerprint, load_state, open_choices
 from app.agent.models import ScheduleProposal
 from app.audit.service import record
 from app.core.errors import AppError, conflict, not_found
@@ -56,9 +57,6 @@ def apply_proposal(db: Session, actor: Actor, proposal_id: uuid.UUID, now: datet
         raise conflict("proposal_retired", "סוג ההצעה הזה הוחלף. יש לבנות הצעה חדשה")
     if proposal.status != "ready":
         raise conflict("proposal_not_ready", "אפשר להחיל רק הצעה מוכנה")
-    pending = pending_choices(proposal.payload)
-    if pending:
-        raise conflict("choices_pending", "יש לבחור מתנדבים למקומות שיש עליהם תחרות לפני ההחלה", {"shifts": pending})
     parts = staleness(db, proposal)
     if parts:
         raise stale_conflict(parts)
@@ -97,8 +95,8 @@ def discard_proposal(db: Session, actor: Actor, proposal_id: uuid.UUID, now: dat
 
 def choose_for_proposal(db: Session, actor: Actor, proposal_id: uuid.UUID, kind: str, user_ids: list[uuid.UUID],
                         now: datetime) -> ScheduleProposal:
-    """The manager's selection for one contested shift (D-92). Stored on the proposal; nothing is written to the
-    draft until apply."""
+    """The manager's own selection for one contested shift, replacing the agent's (D-93). Stored on the proposal;
+    nothing is written to the draft until apply."""
     from sqlalchemy.orm.attributes import flag_modified
 
     from app.agent.fill import choose
@@ -110,7 +108,7 @@ def choose_for_proposal(db: Session, actor: Actor, proposal_id: uuid.UUID, kind:
     proposal.payload = choose(db, proposal.payload, day, kind, user_ids)
     flag_modified(proposal, "payload")
     proposal.validation = {**(proposal.validation or {}), "warnings": proposal.payload["warnings"],
-                           "pending_choices": pending_choices(proposal.payload)}
+                           "open_choices": open_choices(proposal.payload)}
     flag_modified(proposal, "validation")
     record(db, actor_id=actor.user_id, action="proposal_choose", object_type="activity_day", object_id=day.id,
            now=now, meta={"proposal": str(proposal.id), "shift": kind, "chosen": len(user_ids)})

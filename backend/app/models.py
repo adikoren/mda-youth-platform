@@ -2,6 +2,7 @@
 from app.accounts.models import AuthorityRole, AuthSession, DayMembership, ManagerDayScope, User, VolunteerLevel  # noqa: F401
 from app.agent.models import ScheduleProposal  # noqa: F401
 from app.audit.models import AuditEvent  # noqa: F401
+from app.cards.models import CardNote, CardNoteShare  # noqa: F401
 from app.core.db import Base  # noqa: F401
 from app.days.models import ActivityDay, RegistrationTemplate, Shift, Station  # noqa: F401
 from app.notifications.models import OutboxMessage  # noqa: F401
