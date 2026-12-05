@@ -468,7 +468,8 @@ def _snapshot(db: Session, version_id: uuid.UUID | None) -> tuple[dict, dict]:
         key_of[s.id] = s.slot_key
         if s.status == "active":
             slots.setdefault(s.shift_id, {})[s.slot_key] = s.capacity
-    for a in db.scalars(select(Assignment).where(Assignment.version_id == version_id)):
+    # A volunteer who cancelled their own assignment is not part of the schedule any more (same rule as live reads).
+    for a in db.scalars(select(Assignment).where(Assignment.version_id == version_id, live_assignment())):
         people.setdefault(a.shift_id, {})[a.user_id] = key_of[a.slot_id]
     # A trainee on the boarding order is scheduled even without an ambulance. Ambulance placement takes precedence.
     for b in db.scalars(select(BoardingEntry).where(BoardingEntry.version_id == version_id, live_boarding(BoardingEntry))):
