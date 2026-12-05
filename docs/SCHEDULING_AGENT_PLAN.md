@@ -1,6 +1,6 @@
 # Scheduling-proposal agent: implementation plan (revised)
 
-> **Current state (2026-12-05, branch `feature/agent-ai-proposals`): D-91 + D-92 + D-93 + D-94 + D-95 + D-96 in
+> **Current state (2026-12-05, branch `feature/agent-ai-proposals`): D-91 + D-92 + D-93 + D-94 + D-95 + D-96 + D-97 in
 > `docs/DECISIONS.md`.** The agent proposes who takes the free places and why; code decides everything that is a rule;
 > the manager reviews the finished proposal, can ask for revised versions or a repair, applies it to the draft and
 > publishes by hand. Sections further down are kept as history of the 2026-11-02 plan.
@@ -21,6 +21,9 @@
 | 10 | Repair: local first, broader only if needed and marked; never touches a locked seat; nothing applied without the manager. | `repair.py` (D-96) |
 | 11 | Apply is atomic, revalidated, never publishes; after publication the published schedule stays until republishing; notifications only on publication, deduplicated. | `apply.py`, D-62 |
 | 12 | Volunteer-card notes: guidance, sensitive notes with Saturday sharing, mentor feedback as "הערה של חונך". | D-94 |
+| 13 | Only attendance confirmed by the date's manager counts as participation; pending is never inferred; replacements and no-shows recorded; republication never rewrites a confirmation. | `scheduling/attendance.py` (D-97) |
+| 14 | Long-term: last confirmed participation per volunteer (correctable by the home-day manager or admin, with a reason) and the journal's case count ("מספר מקרים"); one reader for card and agent. | `scheduling/participation.py`, `mentoring.progress_for` (D-97) |
+| 15 | 60-day operational retention: schedules, boarding lists, attendance, agent proposals and revisions, registration data, date approvals; old scheduling audit payloads stripped. | `scheduling/retention.py` (D-97) |
 
 ## Status
 
@@ -33,25 +36,45 @@
   local repair leaving unrelated seats alone; broader repair only when needed and its "no broader fix" explanation; stale and
   superseded versions refused; atomic apply; published schedule unchanged until republishing; no notification on apply and no
   duplicate on a retried publication; the end-to-end generate → review → refine → apply → publish flow.
+- Attendance and retention (D-97), `tests/test_attendance.py` and `test_agent_candidates.py`: one-action confirmation with a
+  no-show and a replacement; incomplete or invalid confirmations refused; nothing before the shift ends; a repeated confirmation
+  changes nothing and counts once; stale revision refused; republication keeps the confirmed person and forbids silently
+  dropping them; permissions (day manager, Saturday manager only on Saturday, admin; youth manager, other managers and
+  volunteers refused); pending listed with days left and never inferred, also through the purge; last confirmed participation
+  survives the purge and the purge is idempotent; corrections before and after the purge, never undone by the purge, moved
+  forward only by attendance confirmed later; correction permissions and validation; case counts and corrections unchanged;
+  every operational row of the date deleted, card notes and shares kept, old scheduling audit payloads stripped while recent and
+  unrelated entries stay; agent facts equal the card's.
 - Browser (isolated stack: database `mda_agent_ui`, API 8011 with its worker, web 5181, synthetic accounts, phone width):
   generate with circumstances, loading state, the proposal with before/after per ambulance and rule explanations, the
   agent-off limitation, locking a seat, a revised version with feedback and the lock honored, apply to the draft (version 1
   superseded), separate publication; on the card: guidance with author/validity, a sensitive note plus a separate practical
   guidance from the same form, a Saturday share of an excerpt with who/whom/until/status; the Saturday manager sees only the
   excerpt.
+- Browser, attendance (same isolated stack, seeded with past published synthetic dates, phone width): the Thursday manager's
+  hub card with the pending count; the pending list with days left (Thursday only); the review with everyone marked present;
+  a no-show, a replacement found by name and set "in place of" the no-show; confirmation; an unchanged re-confirmation
+  ("לא היה שינוי"); the cards (confirmed date, none for the no-show, the replacement's date, "מספר מקרים"); a correction with a
+  reason shown on the card; the Saturday manager sees and confirms only Saturday, and is refused on Thursday (and vice versa);
+  the agent's facts for the next Thursday equal the cards.
 
 ### Implemented but not verified
 - Any real Claude call: no `ANTHROPIC_API_KEY` is configured on this machine. `tests/test_agent_live.py` runs a synthetic check
-  when `ANTHROPIC_API_KEY` and `MDA_AGENT_LIVE=1` are set. The prompt (`select_v2`) has only been exercised by a scripted fake.
+  when `ANTHROPIC_API_KEY` and `MDA_AGENT_LIVE=1` are set. The prompt (`select_v3`, D-97) has only been exercised by a scripted fake.
 - In the browser: the repair diff view, the exception-approval button, the stale banner and "בנייה מחדש", version comparison in
   the UI, and share revocation from the UI (all covered by API tests, not clicked).
-- Desktop width and dark mode of the new screens.
+- Desktop width and dark mode of the new screens (attendance included).
+- The purge on a real-sized database (tested on synthetic data only), and the attendance screen's "removed/added since
+  confirmation" labels in the browser (covered by API tests).
 
 ### Remaining work
 1. Real-model evaluation on synthetic dates once a key is available; prompt tuning from the results.
 2. A date-level screen listing all exception approvals (approval from the proposal view exists).
 3. Step 7: compare the agent's proposal with what the manager published (feedback and match %).
-4. Delete the retired full-LLM modules (`graph.py`, `pipeline.py`, `validate.py`, prompts `order_v1`, `crews_v1/v2`,
+4. Before any merge: resolve the migration ids against `develop` (see "Migrations" below).
+5. Optional: a reminder notification to the date's manager a few days before unconfirmed attendance is purged (today the hub
+   card and list show it; nothing is sent).
+6. Delete the retired full-LLM modules (`graph.py`, `pipeline.py`, `validate.py`, prompts `order_v1`, `crews_v1/v2`,
    `select_v1`) when Adi agrees.
 
 ### Unresolved product decisions
@@ -62,7 +85,12 @@
    names); agent mode stays off in production until this is decided.
 3. **Precedence between preference inputs** (not blocking; the agent explains and marks uncertainty): last-participation gap
    versus guidance; a trainee's waiting on the boarding order versus fewer rides.
-4. **Confirm:** proposals append evening trainees to the boarding order (shown in the diff) so D-88 stays consistent; and a
+4. **Card visibility after the purge (new):** a day manager sees a volunteer's card only through a registration or seat on a
+   date they manage. The approved 60-day purge removes those, so a home-day volunteer inactive for 60 days disappears from their
+   day manager's view (the correction endpoint still allows the home-day manager). Should day managers always see their
+   home-day volunteers' cards? Not changed without a decision.
+5. **Production migration state:** not verifiable from here (see "Migrations").
+6. **Confirm:** proposals append evening trainees to the boarding order (shown in the diff) so D-88 stays consistent; and a
    repair may propose a broader mentor move for any ambulance in scope with trainees and no mentor, even when that gap existed
    before the repair (always marked "broader", applied only by the manager).
 
@@ -73,18 +101,53 @@
 | Eligibility and capacity | Hard constraints in code. |
 | Existing assignments, boarding entries, locks | Fixed; existing unseated boarding entries take trainee places first. |
 | Approved double-shift exceptions | Explicit authorization only (D-91). |
-| Last actual participation | Preference for mentors and youth; past published seats only; "unknown" when missing. |
-| Trainee history | Rides, days since last ride, boarding-only places, late cancellations (D-85 facts). |
+| Last confirmed participation | Preference for mentors and youth; attendance confirmed by the date's manager or a correction (D-97); "unknown" when none. `attendance_pending` says how many recent scheduled shifts are not confirmed yet (unknown, not absent). |
+| Trainee history | Case count ("מספר מקרים", journal cases plus corrections), days since the last case; boarding-only places and late cancellations of the last 60 days. |
 | Active card guidance | Contextual preference, all levels, including mentor–trainee pairing (D-94). |
 | Circumstances, revision feedback | Information for this run only. |
 
 What reaches the model (stored on the proposal as `candidates`; `id_map` with people, ambulances and guidance ids stays on the
 server): per shift the ambulances (short key, capacity, free places, operator, who is seated by short id), the candidates, the
 existing boarding order and the D-88 ambulance order; per person (short id) level, `last_participation_days_ago` or "unknown",
-trainee ride facts, boarding-only and late-cancellation recency, alerts, self/manager registration, arrival time and the texts of
+`attendance_pending`, trainee case facts, boarding-only and late-cancellation recency (60 days), self/manager registration, arrival time and the texts of
 active guidance (with refs); Saturday either-shift people and approvals; the circumstances, the revision feedback and the previous
 version's seats. Never names, user ids, emails, phones, sensitive notes or their shares, or mentor feedback. Short ids are not
 anonymization: free text written by managers can still identify people.
+
+## Migrations (state on 2026-12-05)
+
+- This branch: `0001 → 0002 → 0003_volunteer_participation → 0004_schedule_proposals → 0005_shift_exceptions_and_fill_proposals →
+  0006_card_notes → 0007_proposal_versions_and_repairs → 0008_confirmed_attendance`. 0008 is forward-only: it drops the
+  per-date `volunteer_participation` of 0003 (published seats, never attendance, so nothing is carried over) and creates the
+  one-row-per-volunteer summary, `shift_attendance`, the shift confirmation columns and `activity_days.retention_purged_at`.
+  Earlier migrations were not rewritten. Upgrade, downgrade to 0007 and upgrade again were run on a scratch database.
+- `origin/develop`: `0001 → 0002 → 0003_sso_registration → 0004_sso_draft_lifecycle`; `origin/feature/remember-me` adds
+  `0005_remember_me`. Revision ids 0003, 0004 and 0005 therefore exist on both lines with different contents.
+- Local databases: `mda_agent_test`, `mda_agent2_test`, `mda_agent_ui` are at 0008 (synthetic, this branch); `mda_test` and
+  `mda_e2e` are at "0005" and `mda_compat_test` at "0004" of the develop/remember-me line (none of this branch's tables);
+  `mda` (demo) is at 0002.
+- Production: **not verified.** `docs/DEPLOYMENT.md` on `develop` lists the deployed API code as "Unknown"; the 2026-11-28
+  release note said production was at 0002. Deployments have been manual, so "not pushed" does not prove "not applied".
+- Before merging: read `alembic_version` and check for `volunteer_participation`, `schedule_proposals`, `card_notes` and the
+  SSO tables on production (DEPLOYMENT.md 4.4). If none of this branch's tables exist there, give this branch's migrations new
+  unique ids after the then-current `develop` head (checked at that time, not assumed). If any exist, stop and plan the path
+  by hand: two different revisions cannot share an id.
+
+## Personal data locations for the planned account erasure (new or changed on this branch)
+
+Account erasure is a separate planned feature; nothing here implements it. It must cover:
+- `volunteer_participation` (permanent): `user_id`, `carried_date`, `corrected_by_id`, `correction_reason` (free text).
+- `shift_attendance` (60 days): `user_id`, `replaces_user_id`, `recorded_by_id`.
+- `shifts.attendance_confirmed_by_id` (permanent, the confirming manager).
+- `card_notes` (permanent, D-94): `subject_id`, `content` (free text, sensitive notes included), author ids;
+  `card_note_shares`: `shared_with_id`, `excerpt`, `shared_by_id`.
+- `schedule_proposals` (now 60 days): `created_by_id`, `applied_by_id`, `manager_instructions`, `feedback` (free text),
+  `candidates` and `payload` (short ids, guidance texts), `id_map` (short id → user id).
+- `shift_pair_exceptions` (now 60 days): `user_id`, approver and revoker ids.
+- Audit (`audit_events`): `participation_correction` (permanent; object = volunteer, dates from/to); `attendance_confirm`
+  and the other scheduling actions (payload and object cleared after 60 days, actor kept).
+- Unchanged but still personal: mentoring cases, assessments, summaries, personal notes and progress corrections (permanent
+  by their own rules), notifications, sessions.
 
 ## Backlog (documented, not built)
 
