@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -44,6 +44,7 @@ class LoginIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: str = Field(max_length=320, pattern=EMAIL_PATTERN)
     password: str = Field(max_length=200)
+    remember: bool = True  # "זכור אותי": checked by default; the server enforces the lifetime, not the browser
 
 
 class ProfileIn(BaseModel):
@@ -69,11 +70,16 @@ def actor_out(actor: Actor, user: User | None = None) -> dict:
     }
 
 
-def _issue_session(db: Session, response: Response, user: User, now: datetime) -> None:
+def _issue_session(db: Session, response: Response, user: User, now: datetime, remember: bool = True) -> None:
+    """Starts a session. The lifetime is stored on the server (expires_at); the cookie only carries the token.
+    Remember Me keeps the cookie across browser restarts (Max-Age). Without it the cookie lasts only for the browser
+    session, and the server ends the session after the short lifetime anyway."""
     s = get_settings()
     token = new_token()
-    db.add(AuthSession(token_hash=token_hash(token), user_id=user.id, created_at=now, last_activity_at=now))
-    max_age = s.session_idle_days * 24 * 3600  # browser keeps the cookie across app closures
+    lifetime = timedelta(days=s.session_remember_days) if remember else timedelta(hours=s.session_short_hours)
+    db.add(AuthSession(token_hash=token_hash(token), user_id=user.id, created_at=now, last_activity_at=now,
+                       remember=remember, expires_at=now + lifetime))
+    max_age = s.session_remember_days * 24 * 3600 if remember else None
     response.set_cookie(s.session_cookie_name, token, max_age=max_age, httponly=True,
                         secure=s.cookie_secure, samesite="lax", path="/")
 
@@ -128,7 +134,11 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     if user.status == "inactive":
         raise AppError(403, "account_inactive", "החשבון אינו פעיל")
     rate_limiter.reset(email, ip)
-    _issue_session(db, response, user, now)
+    # Session fixation: a session the browser already had is ended, and the person gets a new token.
+    previous = current_session(request, db, now)
+    if previous is not None:
+        previous.revoked_at = now
+    _issue_session(db, response, user, now, remember=body.remember)
     record(db, actor_id=user.id, action="login", object_type="user", object_id=user.id, now=now)
     db.commit()
     return {"status": user.status}
