@@ -173,17 +173,18 @@ def test_distinct_users_may_concurrently_overfill_a_slot(world):
     assert results == [201, 201]  # capacity is a warning, not a lock-out
 
 
-def test_trainee_cannot_be_in_reinforcement_and_evening(world):
+def test_nobody_is_in_reinforcement_and_evening_without_approval(world):
     mgr, b = setup_thursday(world)
     reinf, ev = shift(b, "reinforcement"), shift(b, "evening")
     # Evening-available trainee is a reinforcement candidate, derived from availability.
     assert world.uid("thu_trainee") in [p["user_id"] for p in reinf["waiting"]]
     assert assign(mgr, reinf["slots"][0]["slot_key"], world.uid("thu_trainee")).status_code == 201
     r = assign(mgr, ev["slots"][0]["slot_key"], world.uid("thu_trainee"))
-    assert r.status_code == 409 and r.json()["code"] == "trainee_reinforcement_evening"
-    # Non-trainees are not restricted by this rule.
+    assert r.status_code == 409 and r.json()["code"] == "double_shift_needs_approval"
+    # D-91: the rule covers every volunteer, not only trainees.
     assert assign(mgr, reinf["slots"][0]["slot_key"], world.uid("thu_youth")).status_code == 201
-    assert assign(mgr, ev["slots"][0]["slot_key"], world.uid("thu_youth")).status_code == 201
+    r = assign(mgr, ev["slots"][0]["slot_key"], world.uid("thu_youth"))
+    assert r.status_code == 409 and r.json()["code"] == "double_shift_needs_approval"
 
 
 def test_published_rows_are_immutable_in_the_database(world, engine):

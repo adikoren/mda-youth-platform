@@ -2,7 +2,7 @@
 
 Concurrency model: every draft mutation and every publication first locks the activity_days row
 (SELECT ... FOR UPDATE). That serialises edits of one date across all its slots and shifts, so
-cross-slot rules (same person twice in a shift, trainee reinforcement+evening) are checked against
+cross-slot rules (same person twice in a shift, restricted double shifts, D-91) are checked against
 a stable state. The unique constraint uq_assignment_person_shift is the database safety net.
 Capacity is informational only (soft warning)."""
 import uuid
@@ -232,16 +232,11 @@ def _check_assignable_user(db: Session, user_id: uuid.UUID) -> str:
     return level
 
 
-def _check_trainee_conflict(db: Session, draft: ScheduleVersion, shift: Shift, user_id: uuid.UUID, level: str) -> None:
-    """HARD BLOCK: a trainee may not be in both reinforcement and evening of one date/version."""
-    if level != "trainee" or shift.kind not in ("reinforcement", "evening"):
-        return
-    other_kind = "evening" if shift.kind == "reinforcement" else "reinforcement"
-    clash = db.scalar(select(Assignment.id).join(Shift, Shift.id == Assignment.shift_id).where(
-        Assignment.version_id == draft.id, Assignment.user_id == user_id, Shift.kind == other_kind,
-        Shift.activity_day_id == shift.activity_day_id))
-    if clash is not None:
-        raise conflict("trainee_reinforcement_evening", "חניך לא יכול להיות משובץ גם בתגבור וגם בערב באותו יום")
+def _check_double_shift(db: Session, day: ActivityDay, draft: ScheduleVersion, shift: Shift, user_id: uuid.UUID) -> None:
+    """HARD BLOCK (D-91): reinforcement + evening, or Saturday morning + evening, for any volunteer, unless the
+    responsible manager approved that volunteer for that date and pair (app/scheduling/exceptions.py)."""
+    from app.scheduling.exceptions import check_double_shift
+    check_double_shift(db, day, draft.id, shift, user_id)
 
 
 def _ensure_in_pool(db: Session, actor: Actor, day: ActivityDay, shift: Shift, user_id: uuid.UUID, now: datetime) -> None:
@@ -266,13 +261,13 @@ def _assign_locked(db: Session, actor: Actor, day: ActivityDay, draft: ScheduleV
     if slot.status != "active":
         raise conflict("slot_cancelled", "האמבולנס מבוטל בטיוטה")
     shift = _shift(db, slot.shift_id)
-    level = _check_assignable_user(db, user_id)
+    _check_assignable_user(db, user_id)
     existing = db.scalar(select(Assignment).where(Assignment.version_id == draft.id, Assignment.shift_id == shift.id,
                                                   Assignment.user_id == user_id))
     if existing is not None:
         raise conflict("already_in_shift", "המתנדב כבר משובץ באמבולנס אחר במשמרת זו. אפשר להעביר אותו",
                        {"assignment_id": str(existing.id)})
-    _check_trainee_conflict(db, draft, shift, user_id, level)
+    _check_double_shift(db, day, draft, shift, user_id)
     _ensure_in_pool(db, actor, day, shift, user_id, now)
     a = Assignment(version_id=draft.id, shift_id=shift.id, slot_id=slot.id, user_id=user_id, created_at=now,
                    created_by_id=actor.user_id)
@@ -659,14 +654,15 @@ def publish(db: Session, actor: Actor, day_id: uuid.UUID, draft_id: uuid.UUID, e
                        f"לא ניתן לפרסם: יש {pending} בקשות להרשמה שממתינות להחלטה. יש לאשר או לדחות כל בקשה לפני הפרסום",
                        {"pending": pending})
 
-    # Re-validate hard invariants on the whole draft (defence in depth beyond per-edit checks).
+    # Re-validate hard invariants on the whole draft (defence in depth beyond per-edit checks). Publishing is never
+    # an exception approval (D-91): every restricted combination needs its own approval.
     shifts = {s.id: s for s in day_shifts(db, day.id)}
-    for (user_id,) in db.execute(select(Assignment.user_id).where(Assignment.version_id == version.id)
-                                 .group_by(Assignment.user_id).having(func.count() > 1)).all():
-        kinds = {shifts[sid].kind for sid in db.scalars(select(Assignment.shift_id).where(
-            Assignment.version_id == version.id, Assignment.user_id == user_id))}
-        if {"reinforcement", "evening"} <= kinds and current_level(db, user_id) == "trainee":
-            raise conflict("trainee_reinforcement_evening", "חניך משובץ גם בתגבור וגם בערב — יש לתקן לפני פרסום")
+    from app.scheduling.exceptions import PAIR_TEXT, unapproved_combinations
+    missing = unapproved_combinations(db, day, version.id)
+    if missing:
+        user_id, pair = missing[0]
+        raise conflict("double_shift_needs_approval", PAIR_TEXT[pair] + " — יש לתקן או לאשר לפני פרסום",
+                       {"pair": pair, "user_id": str(user_id), "count": len(missing)})
 
     previous_id = day.latest_published_version_id
     if previous_id is not None:

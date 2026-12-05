@@ -1,17 +1,20 @@
-"""Creating and running a scheduling proposal (agent plan Steps 3–6). start_proposal stores a queued row and the
-state of the draft at that moment; the worker (run_next_queued) builds it through the LangGraph flow
-(graph.run_graph: order → crews → validate, with retries). A failure of the model is stored as status "failed"
-with a reason code. Nothing here touches the draft."""
+"""Creating and running a scheduling proposal. The manager's explicit "Generate proposal" (POST
+/api/manage/days/{id}/proposals) stores a queued row and the state of the draft at that moment; the worker
+(run_next_queued) builds it. Nothing here touches the draft.
+
+Approved flow (D-92): kind "fill", built in code by app/agent/fill.py (fill vacancies only; contested places go to
+the manager as choices). No model is called. The earlier LLM flow (kind "full": graph.run_graph, order → crews →
+validate) is retired: run_proposal is kept for reference and its pure tests, and a queued "full" proposal now fails
+with "retired"."""
 import uuid
 from datetime import datetime, timedelta
-from typing import Callable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.access.context import Actor, load_actor
 from app.agent.candidates import get_day_candidates, require_agent_access
-from app.agent.llm import LLM, AgentError, get_llm
+from app.agent.llm import LLM, AgentError
 from app.agent.models import ScheduleProposal
 from app.agent.graph import run_graph
 from app.agent.pipeline import PROMPT_VERSIONS
@@ -21,12 +24,13 @@ from app.scheduling.service import current_draft, get_day
 
 
 def start_proposal(db: Session, actor: Actor, day_id: uuid.UUID, instructions: str | None,
-                   now: datetime) -> ScheduleProposal:
+                   now: datetime, kind: str = "fill") -> ScheduleProposal:
+    """Only ever called from the manager's explicit action: nothing creates proposals automatically (R-17)."""
     day = get_day(db, day_id)
     require_agent_access(actor, day)
     draft = current_draft(db, day.id)
     proposal = ScheduleProposal(
-        activity_day_id=day.id, kind="full", status="queued", created_by_id=actor.user_id, created_at=now,
+        activity_day_id=day.id, kind=kind, status="queued", created_by_id=actor.user_id, created_at=now,
         base_published_version_id=day.latest_published_version_id,
         draft_id_at_start=draft.id if draft else None,
         draft_edit_count_at_start=draft.edit_count if draft else None,
@@ -40,7 +44,37 @@ def start_proposal(db: Session, actor: Actor, day_id: uuid.UUID, instructions: s
     return proposal
 
 
+def run_fill(db: Session, proposal_id: uuid.UUID, now: datetime) -> ScheduleProposal:
+    """Build a fill proposal (D-92) as the manager who asked: their scope, their view. Code only."""
+    from app.agent.fill import build_plan, pending_choices
+    proposal = db.get(ScheduleProposal, proposal_id)
+    actor = load_actor(db, proposal.created_by_id, now)
+    proposal.status = "running"
+    proposal.model = None
+    proposal.prompt_versions = {}
+    db.commit()
+    try:
+        day = get_day(db, proposal.activity_day_id)
+        payload, fp = build_plan(db, actor, day, now)
+    except AppError as e:
+        db.rollback()
+        proposal = db.get(ScheduleProposal, proposal_id)
+        _fail(proposal, e.code, getattr(e, "message", ""), now)
+        db.commit()
+        return proposal
+    proposal.payload = payload
+    proposal.fingerprint = fp
+    proposal.validation = {"ok": True, "errors": [], "warnings": payload["warnings"],
+                           "pending_choices": pending_choices(payload)}
+    proposal.attempts = 1
+    proposal.status = "ready"
+    proposal.finished_at = now
+    db.commit()
+    return proposal
+
+
 def run_proposal(db: Session, proposal_id: uuid.UUID, llm: LLM, now: datetime) -> ScheduleProposal:
+    """Retired LLM flow (kind "full", D-87/D-89). Not reachable from the API or the worker since D-92."""
     """Build and validate the proposal as the manager who asked (their scope, their view), through the LangGraph
     flow (app/agent/graph.py)."""
     proposal = db.get(ScheduleProposal, proposal_id)
@@ -76,6 +110,7 @@ FAILURE_TEXT = {
     "refused": "המודל סירב לבנות הצעה לתאריך הזה",
     "order_failed": "לא התקבל סדר עלייה תקין גם אחרי שלושה ניסיונות",
     "timed_out": "בניית ההצעה נעצרה באמצע. אפשר לנסות שוב",
+    "retired": "סוג ההצעה הזה הוחלף. יש לבנות הצעה חדשה",
 }
 
 
@@ -88,7 +123,7 @@ def _fail(proposal: ScheduleProposal, code: str, detail: str, now: datetime) -> 
 STALE_AFTER = timedelta(minutes=15)
 
 
-def run_next_queued(db: Session, now: datetime, llm_factory: Callable[[], LLM] = get_llm) -> uuid.UUID | None:
+def run_next_queued(db: Session, now: datetime) -> uuid.UUID | None:
     """One worker pass: fail proposals stuck in "running" (the worker stopped mid-run), then claim the oldest
     queued proposal (SKIP LOCKED, so two workers never take the same one) and build it. Returns its id."""
     for stuck in db.scalars(select(ScheduleProposal).where(ScheduleProposal.status == "running",
@@ -100,11 +135,10 @@ def run_next_queued(db: Session, now: datetime, llm_factory: Callable[[], LLM] =
     if proposal is None:
         db.rollback()
         return None
-    try:
-        llm = llm_factory()
-    except AgentError as e:
-        _fail(proposal, e.code, e.detail, now)
-        db.commit()
+    if proposal.kind == "fill":
+        run_fill(db, proposal.id, now)
         return proposal.id
-    run_proposal(db, proposal.id, llm, now)
+    # Retired kinds (the LLM "full" flow, the never-built "replacement"): fail cleanly, call nothing.
+    _fail(proposal, "retired", proposal.kind, now)
+    db.commit()
     return proposal.id

@@ -3,7 +3,8 @@
 
 3. boarding order: rank the date's evening/reinforcement trainee candidates, a reason per trainee; check_order
    requires exactly those trainees, each once, each with a reason.
-4. crews: seats per ambulance and the final boarding order, checked by validate_proposal (Step 5).
+4. crews: seats per ambulance (no trainees in evening/reinforcement: D-88/D-90 seats them from the boarding
+   order) and the final boarding order, checked by validate_proposal (Step 5).
 
 The model sees only the Step 1 payload (short ids, no names) and the manager's circumstances for this run, which
 the prompts treat as information, not instructions."""
@@ -14,7 +15,7 @@ from app.core.types import SHIFT_KINDS
 
 PROMPTS = Path(__file__).parent / "prompts"
 ORDER_PROMPT = "order_v1"
-CREWS_PROMPT = "crews_v1"
+CREWS_PROMPT = "crews_v2"
 PROMPT_VERSIONS = {"order": ORDER_PROMPT, "crews": CREWS_PROMPT}
 
 # Adi has not supplied the factor list yet (plan, open question 1). Until then the model gets this marked

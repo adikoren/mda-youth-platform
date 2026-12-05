@@ -8,7 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.db import Base
 from app.core.types import check_in, tstz, uuid_pk
 
-PROPOSAL_KINDS = ("full", "replacement")
+PROPOSAL_KINDS = ("full", "replacement", "fill")  # "fill" is the approved flow (D-92); the others are retired
 PROPOSAL_STATUSES = ("queued", "running", "ready", "failed", "applied", "discarded")
 
 
@@ -38,6 +38,9 @@ class ScheduleProposal(Base):
     model: Mapped[str | None] = mapped_column(String(64))
     prompt_versions: Mapped[dict] = mapped_column(JSONB, default=dict)
     candidates: Mapped[dict | None] = mapped_column(JSONB)   # the Step 1 payload the model saw
+    # Fill proposals: everything the plan depended on (seats, boarding, pools, ambulances, approvals) for the target
+    # shifts and their paired shifts. Apply recomputes it and refuses when anything changed (D-92).
+    fingerprint: Mapped[dict | None] = mapped_column(JSONB)
     id_map: Mapped[dict | None] = mapped_column(JSONB)       # {"people": {short: user id}, "ambulances": {short: slot key}}
     payload: Mapped[dict | None] = mapped_column(JSONB)      # the proposal (short ids)
     validation: Mapped[dict | None] = mapped_column(JSONB)

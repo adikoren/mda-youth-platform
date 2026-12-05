@@ -179,7 +179,7 @@ def run_once(now: datetime | None = None) -> dict:
     with session_factory()() as db:
         purged = purge_expired(db, now)  # schedule retention: two months after a date's last shift
     with session_factory()() as db:
-        proposal = run_next_queued(db, now)  # scheduling-proposal agent: at most one model run per pass
+        proposal = run_next_queued(db, now)  # scheduling proposals: at most one build per pass (D-92)
     return {"reminders_created": created, "schedule_versions_purged": purged["versions"],
             "proposal_built": str(proposal) if proposal else None, **stats}
 

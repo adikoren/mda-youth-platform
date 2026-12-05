@@ -152,3 +152,29 @@ class VolunteerParticipation(Base):
     type: Mapped[str] = mapped_column(String(16))
     version_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schedule_versions.id"))  # the version it came from
     updated_at: Mapped[datetime] = tstz()
+
+
+SHIFT_PAIRS = ("reinforcement_evening", "morning_evening")
+
+
+class ShiftPairException(Base):
+    """An explicit approval for one volunteer to be in both shifts of a restricted pair on one date (D-91):
+    reinforcement + evening (any day), or morning + evening on Saturday. Given only by the manager of that
+    weekday (the day manager, or the Saturday manager); publishing a schedule is never an approval. Approvals are
+    per volunteer, date and pair; revoking keeps the row (revoked_at) for the audit trail."""
+
+    __tablename__ = "shift_pair_exceptions"
+    __table_args__ = (
+        CheckConstraint(check_in("pair", SHIFT_PAIRS), name="pair"),
+        Index("uq_shift_pair_exception_active", "activity_day_id", "user_id", "pair", unique=True,
+              postgresql_where=text("revoked_at IS NULL")),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    activity_day_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("activity_days.id"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    pair: Mapped[str] = mapped_column(String(32))
+    approved_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime] = tstz()
+    revoked_at: Mapped[datetime | None] = tstz(nullable=True)
+    revoked_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))

@@ -3,7 +3,7 @@ manager board API. Draft endpoints live under /api/manage and require manages_da
 import uuid
 from datetime import date, datetime, time, timedelta
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
@@ -392,3 +392,37 @@ def resolve(attention_id: uuid.UUID, actor: Actor = Depends(get_active_actor), d
             now: datetime = Depends(now_dep)):
     service.resolve_attention(db, actor, attention_id, now)
     return {"ok": True}
+
+
+# ---------------- double-shift exception approvals (D-91) ----------------
+
+class ExceptionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: uuid.UUID
+    pair: str = Field(pattern="^(reinforcement_evening|morning_evening)$")
+
+
+@manage.get("/days/{day_id}/exceptions")
+def list_exceptions(day_id: uuid.UUID, actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db)):
+    """Approvals for this date, active and revoked. Same visibility as the board."""
+    from app.scheduling import exceptions
+    return {"items": exceptions.list_exceptions(db, actor, service.get_day(db, day_id))}
+
+
+@manage.post("/days/{day_id}/exceptions", status_code=201)
+def approve_exception(day_id: uuid.UUID, body: ExceptionIn, response: Response, actor: Actor = Depends(get_active_actor),
+                      db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
+    """Approve one volunteer for one restricted shift pair on this date. Only the manager of that weekday (the
+    Saturday manager on Saturday). Publishing is never an approval."""
+    from app.scheduling import exceptions
+    e, created = exceptions.approve(db, actor, day_id, body.user_id, body.pair, now)
+    if not created:
+        response.status_code = 200
+    return exceptions.as_dict(e)
+
+
+@manage.post("/exceptions/{exception_id}/revoke")
+def revoke_exception(exception_id: uuid.UUID, actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db),
+                     now: datetime = Depends(now_dep)):
+    from app.scheduling import exceptions
+    return exceptions.as_dict(exceptions.revoke(db, actor, exception_id, now))

@@ -1,5 +1,6 @@
-"""Scheduling-proposal agent, Steps 3–4 (docs/SCHEDULING_AGENT_PLAN.md): the boarding-order call and the crews call,
-their code checks and retries, the worker run, and the request sent to Claude. The model is a fake that answers
+"""RETIRED LLM flow (kind "full", D-87/D-89; retired by D-92): the boarding-order call and the crews call, their
+code checks and retries, and the request sent to Claude. The approved flow is code-only (tests/test_agent_fill.py);
+these tests keep the retained modules (llm.py, pipeline.py, graph.py) honest until they are deleted. The model is a fake that answers
 from the same JSON the real model gets; one test checks the Anthropic request shape without sending it."""
 import json
 import re
@@ -12,7 +13,7 @@ from app.agent import llm as llm_module
 from app.agent.llm import AgentError, ClaudeLLM
 from app.agent.models import ScheduleProposal
 from app.agent.pipeline import CREWS_SCHEMA, ORDER_PROMPT, ORDER_SCHEMA, PROMPT_VERSIONS, prompt
-from app.agent.proposals import run_next_queued, start_proposal
+from app.agent.proposals import run_next_queued, run_proposal, start_proposal
 from app.audit.models import AuditEvent
 from tests.conftest import Client, at
 from tests.helpers import board, register
@@ -24,7 +25,7 @@ UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 class FakeLLM:
     """Answers like a sensible model: trainees by days since last shift, the first evening ambulance gets the
-    mentor, the youth volunteer and the top trainee. `bad` holds wrong answers to return first, per call kind."""
+    mentor and the youth volunteer (trainees come from the boarding order, D-90). `bad` holds wrong answers to return first, per call kind."""
 
     model = "fake-model"
 
@@ -56,9 +57,9 @@ class FakeLLM:
         ev = next(s for s in c["shifts"] if s["kind"] == "evening")
         ids = [x["id"] for x in ev["candidates"]]
         order = [o["id"] for o in facts["boarding_order"]]
-        members = [next(i for i in ids if i.startswith("m")), next(i for i in ids if i.startswith("y")), order[0]]
+        members = [next(i for i in ids if i.startswith("m")), next(i for i in ids if i.startswith("y"))]
         return {"shifts": [{"kind": "evening", "ambulances": [
-                    {"key": ev["ambulances"][0]["key"], "members": members, "reason": "mentor with top trainee"}]}],
+                    {"key": ev["ambulances"][0]["key"], "members": members, "reason": "mentor, room for trainees"}]}],
                 "boarding_order": [{"id": t, "shift": "evening", "reason": "keeps the order"} for t in order],
                 "notes_for_manager": ["second ambulance left empty"]}
 
@@ -73,12 +74,16 @@ def day(world, clock):
 
 
 def queue(db, world, instructions=None):
-    return start_proposal(db, load_actor(db, world.users["thu_mgr"].id), world.days[NEXT_THU].id, instructions, NEXT)
+    return start_proposal(db, load_actor(db, world.users["thu_mgr"].id), world.days[NEXT_THU].id, instructions, NEXT,
+                          kind="full")
 
 
 def run(db, fake):
-    pid = run_next_queued(db, NEXT, llm_factory=lambda: fake)
-    return db.get(ScheduleProposal, pid)
+    """The retired flow is no longer reachable from the worker; run it directly."""
+    from sqlalchemy import select as _select
+    p = db.scalar(_select(ScheduleProposal).where(ScheduleProposal.status == "queued")
+                  .order_by(ScheduleProposal.created_at).limit(1))
+    return run_proposal(db, p.id, fake, NEXT)
 
 
 def test_two_calls_build_a_ready_proposal_with_reasons(world, db, day):
@@ -146,19 +151,11 @@ def test_no_names_or_ids_reach_the_model_and_notes_are_fenced(world, db, day):
     assert metas and all("garage" not in json.dumps(m) for m in metas)  # the text never goes to the audit log
 
 
-def test_worker_with_the_agent_off_fails_the_proposal_without_calling_anything(world, db, day):
-    queue(db, world)
-    pid = run_next_queued(db, NEXT)  # default settings: MDA_AGENT_MODE=off
-    p = db.get(ScheduleProposal, pid)
-    assert p.status == "failed" and p.validation["errors"][0]["code"] == "agent_off"
-    assert run_next_queued(db, NEXT) is None  # nothing left to do
-
-
 def test_a_proposal_stuck_running_is_failed_on_the_next_pass(world, db, day, clock):
     p = queue(db, world)
     p.status = "running"
     db.commit()
-    run_next_queued(db, at("2026-10-19", "21:20"), llm_factory=lambda: FakeLLM())
+    run_next_queued(db, at("2026-10-19", "21:20"))
     db.refresh(p)
     assert p.status == "failed" and p.validation["errors"][0]["code"] == "timed_out"
 
