@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { useAuth } from "../auth";
 import { WEEKDAYS } from "../he";
 import { Shell, errorText } from "../ui";
@@ -15,6 +15,7 @@ export function SsoSignup() {
   const [weekday, setWeekday] = useState("");
   const [phone, setPhone] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [accountExists, setAccountExists] = useState(false);
 
   useEffect(() => {
     api.get<{ email: string; full_name: string }>("/api/auth/sso/signup")
@@ -31,6 +32,8 @@ export function SsoSignup() {
       nav("/pending", { replace: true });
     } catch (err) {
       setError(errorText(err));
+      // The account exists already: the way forward is the password sign-in, then linking Google from the profile.
+      setAccountExists(err instanceof ApiError && err.code === "account_exists");
     }
   }
 
@@ -58,6 +61,7 @@ export function SsoSignup() {
           </label>
           <div className="muted">החשבון ייפתח לאחר אישור מנהל. היום והתפקיד ייקבעו בעת האישור.</div>
           {error && <div className="error" role="alert">{error}</div>}
+          {accountExists && <p><Link to="/login">להתחברות עם מייל וסיסמה</Link></p>}
           <button className="btn primary">שליחה</button>
         </form>
       )}

@@ -1,21 +1,21 @@
 """Remember Me: session lifetime stored on the server, and the choice carried through Google sign-in
 
-Revision ID: 0004
-Revises: 0003
+Revision ID: 0005
+Revises: 0004
 
 Existing sessions are NOT changed. They keep their original policy (30 days of inactivity, no absolute end): expires_at
 stays NULL for every row that exists before this migration, and remember is false for them. The new lifetimes apply
 only to sessions created by a login after the upgrade.
 
-Downgrade drops the three columns. Every session then falls back to the original policy: nothing is deleted or
+Downgrade drops the three columns (and the revision above it is the only step it undoes). Every session then falls back to the original policy: nothing is deleted or
 revoked, but sessions created under Remember Me after the upgrade are kept for 30 days of inactivity instead of 12
 hours. That is a weaker policy, not data loss, so the downgrade is a rollback path, not a routine step.
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0004"
-down_revision = "0003"
+revision = "0005"
+down_revision = "0004"
 branch_labels = None
 depends_on = None
 
