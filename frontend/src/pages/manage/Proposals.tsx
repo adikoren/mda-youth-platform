@@ -101,12 +101,14 @@ export function ProposalsPanel({ dayId, onApplied }: { dayId: string; onApplied:
   useEffect(() => { setLocks(current?.locks ?? []); setFeedback(""); }, [current?.id]); // eslint-disable-line
   useEffect(() => { if (current && !pending) setNote((n) => (n && n.includes("בבנייה") ? null : n)); }, [current, pending]);
 
-  async function run(fn: () => Promise<{ id?: string } | unknown>, ok?: string) {
+  // `returnsProposal`: the action answers with a proposal (a new one or a new version), which is then shown. Other
+  // actions (an exception approval, for example) answer with their own object and keep the current proposal.
+  async function run(fn: () => Promise<{ id?: string } | unknown>, ok?: string, returnsProposal = true) {
     setError(null); setNote(null); setBusy(true);
     try {
       const r = (await fn()) as { id?: string };
       if (ok) setNote(ok);
-      await load(r && typeof r === "object" && "id" in r ? r.id : current?.id);
+      await load(returnsProposal && r && typeof r === "object" && "id" in r ? r.id : current?.id);
     } catch (e) {
       setError(errorText(e));
       await load(current?.id);
@@ -272,7 +274,7 @@ export function ProposalsPanel({ dayId, onApplied }: { dayId: string; onApplied:
                         <button className="btn small ghost" onClick={() => window.confirm(
                           `לאשר חריגה ל${name(x.user_id)} ביום זה? האישור נרשם ונבדק שוב בפרסום.`) && run(
                           () => api.post(`/api/manage/days/${dayId}/exceptions`, { user_id: x.user_id, pair: x.pair }),
-                          "החריגה אושרה. יש לבנות הצעה חדשה כדי לכלול אותה")}>אישור חריגה</button>
+                          "החריגה אושרה. יש לבנות הצעה חדשה כדי לכלול אותה", false)}>אישור חריגה</button>
                       )}
                     </div>
                   ))}

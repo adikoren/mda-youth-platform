@@ -467,7 +467,10 @@ def fill_free_places(db: Session, actor: Actor, day: ActivityDay, state: DayStat
         left = {k: n - taken.get(k, 0) for k, n in free["evening"].items()}
         order = existing_waiting + boarding_new
         landed = land(state, shift, order, left)
-        positions = {u: i for i, u in enumerate(order, start=1)}
+        # Positions as the manager sees the date's boarding order after apply: existing entries, then the additions.
+        shown = [u for u, _, _ in sorted(state.boarding, key=lambda e: e[2])] + [u for u in boarding_new
+                                                                               if u not in {x for x, _, _ in state.boarding}]
+        positions = {u: i for i, u in enumerate(shown, start=1)}
         for u in order:
             if u in landed:
                 placements["evening"].append({"slot_key": str(landed[u]), "user_id": str(u), "source": "boarding"})

@@ -143,6 +143,19 @@ def test_existing_trainee_seats_and_the_boarding_order_are_kept(world, db, thurs
     assert [e["user_id"] for e in b["boarding"]] == [world.uid("thu_trainee2"), world.uid("thu_trainee")]
 
 
+def test_boarding_seat_explanation_cites_the_position_the_manager_sees(world, db, thursday):
+    """A trainee already on the order keeps position 1; the trainee the proposal appends is explained as position 2,
+    the place they take in the boarding order shown after apply (not their rank among the unseated)."""
+    c = thu_mgr()
+    ev = shift(thursday, "evening")
+    entries = [{"user_id": world.uid("thu_trainee2"), "shift_id": ev["id"]}]
+    assert c.put(f"/api/manage/days/{world.day(THU)}/boarding", {"entries": entries}).status_code == 200
+    p = generate(c, world, THU, db)
+    e = next(x for x in p["proposal"]["explanations"]
+             if x["subject"] == world.uid("thu_trainee") and {"boarding_seat", "boarding_waiting"} & set(x["codes"]))
+    assert [f["value"] for f in e["facts"] if f["ref"] == "boarding_position"] == [2]
+
+
 def test_an_explicit_boarding_change_still_rebuilds_trainee_seats(world, db, thursday):
     """D-88 is unchanged for the manager's own boarding-order edits, also after a proposal was applied."""
     c = thu_mgr()
