@@ -269,9 +269,9 @@ def test_correction_after_the_purge_and_later_attendance_moves_it_forward(world,
     assert purge_expired(db, later)["days"] >= 1
     clock.set(later)
     c = mgr()  # a fresh session: sessions last 30 days
-    # After the purge the day manager no longer sees the card (no retained registration or seat), but may still
-    # correct a home-day volunteer.
-    assert c.get(f"/api/people/{world.uid('thu_youth')}").status_code == 404
+    # After the purge nothing links the volunteer to a managed date any more; the home-day manager still sees the
+    # card (D-98) and may correct it.
+    assert c.get(f"/api/people/{world.uid('thu_youth')}").status_code == 200
     assert correct(c, world, "thu_youth", None, "הגיע/ה רק לתדריך").status_code == 200
     assert card(world, "thu_youth")["last_confirmed_participation"] is None
     assert correct(admin(), world, "thu_mentor", "2026-09-30").status_code == 200
@@ -400,3 +400,14 @@ def test_purge_removes_every_operational_row_and_strips_old_scheduling_audit(wor
                                                     AuditEvent.created_at == old)).one()
     assert unrelated.meta == {"level": "youth"} and unrelated.object_id == world.uid("thu_youth")
     assert purge_expired(db, AFTER_PURGE)["audit_stripped"] == 0      # idempotent
+
+
+def test_day_manager_always_sees_home_day_volunteers_cards(world, clock):
+    """D-98: no registration or seat is needed for the home-day manager; other managers' scope is unchanged."""
+    clock.set(NEXT)
+    url = f"/api/people/{world.uid('thu_youth')}"
+    got = mgr().get(url)
+    assert got.status_code == 200 and "last_confirmed_participation" in got.json()
+    assert Client("sat.mgr@x.test").get(url).status_code == 404           # not their home day, no shared date
+    assert mgr().get(f"/api/people/{world.uid('mon_vol')}").status_code == 404   # another day's volunteer
+    assert Client("thu.trainee@x.test").get(url).status_code == 404       # volunteers: unchanged

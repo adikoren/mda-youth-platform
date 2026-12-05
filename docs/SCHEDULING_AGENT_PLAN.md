@@ -85,10 +85,7 @@
    names); agent mode stays off in production until this is decided.
 3. **Precedence between preference inputs** (not blocking; the agent explains and marks uncertainty): last-participation gap
    versus guidance; a trainee's waiting on the boarding order versus fewer rides.
-4. **Card visibility after the purge (new):** a day manager sees a volunteer's card only through a registration or seat on a
-   date they manage. The approved 60-day purge removes those, so a home-day volunteer inactive for 60 days disappears from their
-   day manager's view (the correction endpoint still allows the home-day manager). Should day managers always see their
-   home-day volunteers' cards? Not changed without a decision.
+4. ~~Card visibility after the purge~~ — decided 2026-12-05 (D-98): day managers always see their home-day volunteers' cards.
 5. **Production migration state:** not verifiable from here (see "Migrations").
 6. **Confirm:** proposals append evening trainees to the boarding order (shown in the diff) so D-88 stays consistent; and a
    repair may propose a broader mentor move for any ambulance in scope with trainees and no mentor, even when that gap existed

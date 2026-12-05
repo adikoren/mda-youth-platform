@@ -489,8 +489,7 @@ def correct_participation(user_id: uuid.UUID, body: ParticipationCorrectionIn,
     from app.accounts.models import User
     from app.scheduling import participation
     from app.scheduling.pool import people
-    # The home-day manager may correct even when the card is no longer visible to them (their access to a card
-    # comes from retained registrations or seats, which the purge removes).
+    # Home-day managers always see the card (D-98); the explicit check also covers a home day managed temporarily.
     home = people(db, {user_id})[user_id].home_weekday if db.get(User, user_id) else None
     if not can_view_profile(db, actor, user_id) and not participation.can_correct(actor, home):
         raise not_found("profile_not_found", "הפרופיל לא נמצא")
