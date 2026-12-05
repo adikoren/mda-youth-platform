@@ -713,11 +713,23 @@ def _day_schedule_changed(shifts, new_people, old_people, new_slots, old_slots) 
     return False
 
 
+def _crews(people_map: dict) -> dict:
+    """slot_key -> set of people seated there (boarding-only places excluded)."""
+    out: dict = {}
+    for uid, where in people_map.items():
+        if where != BOARDING:
+            out.setdefault(where, set()).add(uid)
+    return out
+
+
 def _publication_notifications(db: Session, day: ActivityDay, shifts: dict, previous_id, version, now) -> int:
-    """Recipients of a publication (decision 2026-10-16, supersedes the 2026-10-12 'affected shift only' rule):
-    every volunteer assigned to the date's schedule in the new version, every volunteer waiting for that date
-    (the derived pool minus the assigned, the same list the manager board shows), and every volunteer removed
-    from it. Removed people get 'unassigned'. Only called from publish(), so draft edits never notify.
+    """Recipients of a publication.
+    First publication: every volunteer scheduled on the date and every volunteer waiting for it (the derived pool
+    minus the scheduled, the list the manager board shows).
+    Republication (D-62, revised 2026-12-05): only volunteers affected by the change — added ('assigned'),
+    removed ('unassigned'), moved to another ambulance or between an ambulance and the boarding order, or whose
+    ambulance's crew changed ('changed'), and people waiting for a shift that gained an ambulance ('new_ambulance').
+    Everyone else on the date is not notified. Only called from publish(), so draft edits never notify.
     Deduplicated per person per publication (dedup key = version + user), so a retried publish adds nothing and
     a later publication notifies again."""
     new_people, new_slots = _snapshot(db, version.id)
@@ -738,15 +750,27 @@ def _publication_notifications(db: Session, day: ActivityDay, shifts: dict, prev
         if first:
             waiting_change = "published_waiting"
         else:
-            waiting_change = "waiting_new_ambulance" if new_slot_keys else "waiting"
+            waiting_change = "waiting_new_ambulance"  # republications: see below
         for uid in added:
             changes.setdefault(uid, []).append((shift.kind, "assigned"))
         for uid in removed:
             changes.setdefault(uid, []).append((shift.kind, "unassigned"))
+        if first:
+            for uid in set(new_map) - added:
+                changes.setdefault(uid, []).append((shift.kind, "changed"))
+            for uid in waiting:
+                changes.setdefault(uid, []).append((shift.kind, waiting_change))
+            continue
+        old_crews, new_crews = _crews(old_map), _crews(new_map)
         for uid in set(new_map) - added:
-            changes.setdefault(uid, []).append((shift.kind, "changed"))
-        for uid in waiting:
-            changes.setdefault(uid, []).append((shift.kind, waiting_change))
+            where = new_map[uid]
+            moved = old_map[uid] != where
+            crew_changed = where != BOARDING and new_crews.get(where, set()) != old_crews.get(where, set())
+            if moved or crew_changed:
+                changes.setdefault(uid, []).append((shift.kind, "changed"))
+        if new_slot_keys:  # a new ambulance is a new chance for the people still waiting
+            for uid in waiting:
+                changes.setdefault(uid, []).append((shift.kind, "waiting_new_ambulance"))
 
     if not changes:
         return 0

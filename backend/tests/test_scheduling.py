@@ -102,9 +102,9 @@ def test_republication_creates_new_legitimate_notifications(world, db):
     changed = db.scalars(select(OutboxMessage).where(OutboxMessage.event_type == "schedule_changed")).all()
     assert assigned == first_assigned + 1
     assert [m.recipient_user_id for m in changed] == [world.users["thu_trainee"].id]
-    # The still-waiting evening registrant hears about the change too (decision 2026-10-12).
+    # The still-waiting evening registrant is not affected by this change (D-62, revised 2026-12-05).
     waiting = db.scalars(select(OutboxMessage).where(OutboxMessage.event_type == "schedule_changed_waiting")).all()
-    assert [m.recipient_user_id for m in waiting] == [world.users["thu_mentor"].id]
+    assert waiting == []
 
 
 # ---------- hard blocks and soft warnings ----------
