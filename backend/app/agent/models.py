@@ -51,7 +51,7 @@ class ScheduleProposal(Base):
     applied_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     # Versions (D-96): a revision points at the version it revises; feedback is for that one run only and never
     # becomes card guidance; locks are seats/entries that must not move; scope limits a repair.
-    parent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("schedule_proposals.id"))
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("schedule_proposals.id"), index=True)
     revision: Mapped[int] = mapped_column(Integer, default=1)
     feedback: Mapped[str | None] = mapped_column(Text)
     locks: Mapped[list | None] = mapped_column(JSONB)

@@ -1,18 +1,18 @@
 """confirmed attendance (D-97): per-shift attendance confirmed by the date's manager, and one row per volunteer for
 the last confirmed participation that outlives the 60-day schedule retention
 
-Revision ID: 0008
-Revises: 0007
+Revision ID: 0010
+Revises: 0009
 
-The per-date published-seat history of 0003 (volunteer_participation, one row per person per shift) is replaced:
+The per-date published-seat history of 0005 (volunteer_participation, one row per person per shift) is replaced:
 a published seat is not attendance, so none of it is carried into the new summary. Forward-only change on top of
-0003 (no earlier migration is rewritten, because the deployed revision of other databases is not verified).
+0005 (that migration is kept as it is; the six agent migrations stay separate).
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0008"
-down_revision = "0007"
+revision = "0010"
+down_revision = "0009"
 branch_labels = None
 depends_on = None
 
@@ -79,7 +79,7 @@ def downgrade() -> None:
     op.drop_column("shifts", "attendance_revision")
     op.drop_column("shifts", "attendance_confirmed_by_id")
     op.drop_column("shifts", "attendance_confirmed_at")
-    # The 0003 table comes back empty: its per-date published-seat rows are not recoverable from the new data.
+    # The 0005 table comes back empty: its per-date published-seat rows are not recoverable from the new data.
     op.create_table(
         "volunteer_participation",
         sa.Column("id", sa.Uuid(), nullable=False),
