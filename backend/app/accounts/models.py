@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, SmallInteger, String, text
+from sqlalchemy import CheckConstraint, ForeignKey, Index, SmallInteger, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -149,10 +149,15 @@ class PasswordReset(Base):
 
 
 class SsoSignup(Base):
-    """A pending SSO registration: the provider identity is verified, the person still has to choose a weekday.
-    Only a SHA-256 hash of the cookie token is stored. Single use, short-lived."""
+    """A pending SSO registration: the Google identity is verified, the person still has to choose a weekday.
+    One row per identity at most (a resume rotates the token and replaces the row's contents). Only a SHA-256 hash
+    of the cookie token is stored. The row is deleted when the registration is completed or when it expires."""
 
     __tablename__ = "sso_signups"
+    __table_args__ = (
+        UniqueConstraint("provider", "subject", name="uq_sso_signups_identity"),
+        Index("ix_sso_signups_expires_at", "expires_at"),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     provider: Mapped[str] = mapped_column(String(16))
@@ -162,7 +167,6 @@ class SsoSignup(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime] = tstz()
     expires_at: Mapped[datetime] = tstz()
-    used_at: Mapped[datetime | None] = tstz(nullable=True)
 
 
 class ExternalIdentity(Base):

@@ -95,26 +95,30 @@ cp -a /etc/mda/env.bak-<the-stamp> /etc/mda/env && systemctl restart mda-api
 
 If the restored file has an old mode, the new code refuses to send (it has no Mailjet, Brevo or Gmail route), and reset requests are still answered neutrally. Set `MDA_EMAIL_MODE=off` to stop attempts entirely.
 
-## 2. Google sign-in (deferred, not a priority)
+## 2. Google sign-in
 
-Not configured on the server. `GET /api/auth/capabilities` returns `{"google": false}` and `GET /api/auth/google/start` returns 404 (checked 2026-12-03). The button is hidden until both variables are set.
+Enabled only when `MDA_GOOGLE_CLIENT_ID` and `MDA_GOOGLE_CLIENT_SECRET` are set. `GET /api/auth/capabilities` shows
+`{"google": true}` when it is on. Scopes: `openid email profile` only.
 
-Google sign-in uses only the identity scopes (`openid`, `email`, `profile`). It does not send mail and does not use Gmail.
+**Identity.** Accounts are matched by Google's stable `sub` (table `external_identities`), never by email alone.
 
-Variables: `MDA_GOOGLE_CLIENT_ID`, `MDA_GOOGLE_CLIENT_SECRET`. The redirect URI is built from `MDA_PUBLIC_BASE_URL`.
+**Three cases, by design:**
+1. **Linked identity:** signs in directly, if the account is active.
+2. **New identity, address not registered:** a registration draft (`sso_signups`) is created for 15 minutes
+   (`MDA_SSO_DRAFT_MINUTES`). The person chooses a weekday and gives a phone number, then waits for manager approval,
+   as for every registration. There is at most one draft per Google identity. Each new sign-in replaces it and its cookie.
+3. **New identity, address already registered:** nothing is created or linked. The answer says to sign in with the
+   password and link Google from the profile.
 
-When this is picked up again, in Google Cloud Console:
+**Linking an existing account.** From the profile, the person enters the password again (re-authentication), then
+completes the Google step. One Google identity per account. A Google account already linked elsewhere is refused.
+Linking never happens from an email match.
 
-1. Create (or choose) a project, then **APIs & Services → OAuth consent screen**. Choose External, add the app name, and add the owner's address as a test user while the app is in testing.
-2. Under **Scopes**, add only `openid`, `email` and `profile`.
-3. **Credentials → Create credentials → OAuth client ID**, type **Web application**.
-4. Add these **Authorized redirect URIs**:
-   - Local: `http://localhost:5173/api/auth/google/callback`
-   - Public: `https://youthrishon.com/api/auth/google/callback`
-   - Old address, while old links exist: `https://188-166-161-195.sslip.io/api/auth/google/callback`
-5. Add the client ID and secret to `/etc/mda/env` (or `secrets.env` locally). **Add the redirect URI before any change to `MDA_PUBLIC_BASE_URL`**, or sign-in breaks.
+**Google-only accounts** have no password. They can set one through the password reset link (sent to the registered
+address). That link is single use, lasts one hour and revokes the account's sessions when used.
 
-Linking an existing account: sign in with email and password, open **החשבון שלי** (`/profile`), enter the password again, then press "קישור Google". The Google address must match the account's email. Signing in with Google alone never links an account by email.
+**Cleanup.** The worker deletes expired drafts on every pass (`sso_drafts_purged` in its log line). A completed draft
+is deleted at once, so no name or address is kept after the account exists.
 
 ## 3. Automated tests
 

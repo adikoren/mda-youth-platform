@@ -15,7 +15,9 @@ import httpx
 from google.auth import exceptions as google_exceptions
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.accounts.models import ExternalIdentity, OAuthState, SsoSignup, User
@@ -133,21 +135,56 @@ def complete(db: Session, code: str, state: str, now: datetime) -> Outcome:
         if linked is not None and linked.user_id != owner.id:
             raise GoogleError("identity_in_use")
         if linked is None:
+            # One Google identity per account. The unique constraint on (provider, subject) settles a race between
+            # two link attempts for the same Google account: the loser gets identity_in_use and changes nothing.
+            other = db.scalar(select(ExternalIdentity.id).where(ExternalIdentity.provider == PROVIDER,
+                                                                ExternalIdentity.user_id == owner.id))
+            if other is not None:
+                raise GoogleError("already_linked")
             db.add(ExternalIdentity(provider=PROVIDER, subject=sub, user_id=owner.id, created_at=now))
             record(db, actor_id=owner.id, action="google_linked", object_type="user", object_id=owner.id, now=now)
-            db.commit()
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                raise GoogleError("identity_in_use") from None
         return Outcome(purpose="link", user=owner)
 
     if linked is None:
-        # A new Google identity: nothing is linked by email. The person chooses a weekday next (SSO registration).
-        # The same answer whether or not an account with this address exists, so it reveals nothing about accounts.
-        token = secrets.token_urlsafe(32)
+        # Not linked. Nothing is linked by email. An existing account is never registered again and never linked
+        # here: its owner links Google from the profile after signing in with the password.
+        if db.scalar(select(User.id).where(User.email == email)) is not None:
+            raise GoogleError("existing_account")
         name = (claims.get("name") or "").strip() or email.split("@")[0]
-        db.add(SsoSignup(provider=PROVIDER, subject=sub, email=email, full_name=name[:120], token_hash=_hash(token),
-                         created_at=now, expires_at=now + timedelta(minutes=30)))
-        db.commit()
+        token = _issue_draft(db, sub, email, name[:120], now)
         return Outcome(purpose="signup", user=None, draft_token=token)
     user = db.get(User, linked.user_id)
     if user is None or user.status == "inactive":
         raise GoogleError("account_inactive")
     return Outcome(purpose="login", user=user)
+
+
+def _issue_draft(db: Session, sub: str, email: str, full_name: str, now: datetime) -> str:
+    """Creates or replaces the single sign-up draft for this Google identity and returns its new cookie value.
+    One atomic statement: two concurrent callbacks for the same identity cannot create two drafts. The conflict
+    branch rotates the token, so the cookie from an earlier attempt stops working at once."""
+    token = secrets.token_urlsafe(32)
+    fields = {
+        "email": email,
+        "full_name": full_name,
+        "token_hash": _hash(token),
+        "created_at": now,
+        "expires_at": now + timedelta(minutes=get_settings().sso_draft_minutes),
+    }
+    stmt = pg_insert(SsoSignup).values(provider=PROVIDER, subject=sub, **fields)
+    stmt = stmt.on_conflict_do_update(index_elements=["provider", "subject"], set_=fields)
+    db.execute(stmt)
+    db.commit()
+    return token
+
+
+def purge_expired_drafts(db: Session, now: datetime) -> int:
+    """Removes drafts whose time has run out. Called by the worker. Returns how many were removed."""
+    result = db.execute(delete(SsoSignup).where(SsoSignup.expires_at <= now))
+    db.commit()
+    return result.rowcount or 0
