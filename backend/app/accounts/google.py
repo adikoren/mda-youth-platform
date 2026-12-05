@@ -18,7 +18,7 @@ from google.oauth2 import id_token as google_id_token
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.accounts.models import ExternalIdentity, OAuthState, User
+from app.accounts.models import ExternalIdentity, OAuthState, SsoSignup, User
 from app.accounts.security import normalize_email
 from app.audit.service import record
 from app.core.config import get_settings
@@ -112,6 +112,7 @@ def consume_state(db: Session, state: str, now: datetime) -> OAuthState:
 class Outcome:
     purpose: str
     user: User | None  # set for a sign-in or a completed link
+    draft_token: str | None = None  # set for a new SSO registration (cookie value, single use)
 
 
 def complete(db: Session, code: str, state: str, now: datetime) -> Outcome:
@@ -138,9 +139,14 @@ def complete(db: Session, code: str, state: str, now: datetime) -> Outcome:
         return Outcome(purpose="link", user=owner)
 
     if linked is None:
-        # Not linked: no account is created and no account is linked by email. One reason for every case, so the
-        # answer never shows whether an account with this address exists.
-        raise GoogleError("not_linked")
+        # A new Google identity: nothing is linked by email. The person chooses a weekday next (SSO registration).
+        # The same answer whether or not an account with this address exists, so it reveals nothing about accounts.
+        token = secrets.token_urlsafe(32)
+        name = (claims.get("name") or "").strip() or email.split("@")[0]
+        db.add(SsoSignup(provider=PROVIDER, subject=sub, email=email, full_name=name[:120], token_hash=_hash(token),
+                         created_at=now, expires_at=now + timedelta(minutes=30)))
+        db.commit()
+        return Outcome(purpose="signup", user=None, draft_token=token)
     user = db.get(User, linked.user_id)
     if user is None or user.status == "inactive":
         raise GoogleError("account_inactive")

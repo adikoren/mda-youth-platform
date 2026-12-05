@@ -3,6 +3,7 @@
 Automated tests never send real email: the capture mode writes to a temporary folder, and Google is replaced by
 fixed responses (its token exchange and signature check are mocked here; the real calls are checked by hand)."""
 import json
+import itertools
 import types
 
 import pytest
@@ -186,7 +187,8 @@ def google_on(monkeypatch):
 
 def fixed_states(monkeypatch, values):
     """Fixed state and nonce values for the Google module only (session tokens elsewhere stay random)."""
-    seq = iter(values)
+    # After the given values, a new SSO registration draft gets its own (unused) value.
+    seq = itertools.chain(values, itertools.repeat("draft-token-for-tests"))
     fake = types.SimpleNamespace(token_urlsafe=lambda n: next(seq))
     monkeypatch.setattr(google, "secrets", fake)
 
@@ -230,18 +232,19 @@ def test_linked_google_identity_signs_in(world, clock, google_on, monkeypatch, d
 
 
 def test_a_matching_email_alone_never_links_or_signs_in(world, clock, google_on, monkeypatch, db):
+    # A new Google identity with the address of an existing account: no link, no session, and the same SSO step.
     clock.set(at("2026-10-12", "21:00"))
     fixed_states(monkeypatch, ["S-x", "N-x"])
     Client().get("/api/auth/google/start", follow_redirects=False)
     monkeypatch.setattr(google, "exchange_code", lambda code: "raw")
     monkeypatch.setattr(google, "verify_id_token", lambda raw: claims("999", "thu.youth@x.test", "N-x"))
     r = callback("c2", "S-x")
-    assert "reason=not_linked" in r.headers["location"]
+    assert "/signup/google" in r.headers["location"]
     assert db.scalar(select(ExternalIdentity.id).where(ExternalIdentity.subject == "999")) is None
     assert "mda_session" not in r.headers.get("set-cookie", "")
 
 
-def test_an_unknown_google_identity_gets_no_account(world, clock, google_on, monkeypatch, db):
+def test_an_unknown_google_identity_waits_for_the_weekday_choice(world, clock, google_on, monkeypatch, db):
     clock.set(at("2026-10-12", "21:00"))
     before = db.query(User).count()
     fixed_states(monkeypatch, ["S-n", "N-n"])
@@ -249,8 +252,8 @@ def test_an_unknown_google_identity_gets_no_account(world, clock, google_on, mon
     monkeypatch.setattr(google, "exchange_code", lambda code: "raw")
     monkeypatch.setattr(google, "verify_id_token", lambda raw: claims("555", "stranger@x.test", "N-n"))
     r = callback("c3", "S-n")
-    assert "reason=not_linked" in r.headers["location"]
-    assert db.query(User).count() == before  # the existing signup and approval process still applies
+    assert "/signup/google" in r.headers["location"]
+    assert db.query(User).count() == before  # the account is created only after the weekday is chosen
 
 
 def test_unverified_google_email_is_refused(world, clock, google_on, monkeypatch, db):
@@ -459,3 +462,63 @@ def test_resend_key_never_reaches_the_url_or_the_logs(world, clock, resend_on, m
     url, kw = seen[0]
     assert RESEND_KEY not in url
     assert RESEND_KEY not in caplog.text
+
+
+# ---- SSO registration: Google creates a pending account only after the weekday is chosen ----
+
+def _start_sso(monkeypatch, sub, email, state, nonce):
+    """Runs the callback for a new Google identity and returns the client that holds the sign-up cookie."""
+    c = Client()
+    fixed_states(monkeypatch, [state, nonce])
+    c.get("/api/auth/google/start", follow_redirects=False)
+    monkeypatch.setattr(google, "exchange_code", lambda code: "raw")
+    monkeypatch.setattr(google, "verify_id_token", lambda raw: claims(sub, email, nonce))
+    r = c.get(f"/api/auth/google/callback?code=k{sub}&state={state}", follow_redirects=False)
+    return c, r
+
+
+def test_sso_registration_creates_a_pending_account_without_password(world, clock, google_on, monkeypatch, db):
+    clock.set(at("2026-10-12", "21:00"))
+    c, r = _start_sso(monkeypatch, "777", "new.person@x.test", "S-q", "N-q")
+    assert "/signup/google" in r.headers["location"] and "mda_sso_signup=" in r.headers.get("set-cookie", "")
+    assert c.get("/api/auth/sso/signup").json()["email"] == "new.person@x.test"
+    r2 = c.post("/api/auth/sso/signup", {"requested_weekday": 2, "phone": "050-1234567"})
+    assert r2.status_code == 201 and r2.json() == {"status": "pending"}
+    user = db.scalar(select(User).where(User.email == "new.person@x.test"))
+    assert user.status == "pending" and user.password_hash is None and user.requested_weekday == 2
+    assert db.scalar(select(ExternalIdentity.user_id).where(ExternalIdentity.subject == "777")) == user.id
+    assert c.post("/api/auth/sso/signup", {"requested_weekday": 2, "phone": "050-7654321"}).status_code == 400  # single use
+    # An SSO account has no password: password login is refused.
+    assert Client().post("/api/auth/login", {"email": "new.person@x.test", "password": PASSWORD}).status_code == 401
+
+
+def test_sso_account_gets_no_password_reset_email(world, clock, google_on, monkeypatch, db, capture):
+    clock.set(at("2026-10-12", "21:00"))
+    c, _ = _start_sso(monkeypatch, "778", "another.person@x.test", "S-p", "N-p")
+    assert c.post("/api/auth/sso/signup", {"requested_weekday": 4, "phone": "050-7654321"}).status_code == 201
+    forgot("another.person@x.test")
+    assert sent(capture) == []  # no password, so no reset email
+
+
+def test_sso_registration_for_an_existing_address_creates_nothing(world, clock, google_on, monkeypatch, db):
+    clock.set(at("2026-10-12", "21:00"))
+    before = db.query(User).count()
+    c, _ = _start_sso(monkeypatch, "779", "thu.youth@x.test", "S-e", "N-e")
+    r = c.post("/api/auth/sso/signup", {"requested_weekday": 1, "phone": "050-7654321"})
+    assert r.status_code == 201 and r.json() == {"status": "pending"}  # same answer, nothing revealed
+    assert db.query(User).count() == before
+    assert db.scalar(select(ExternalIdentity.id).where(ExternalIdentity.subject == "779")) is None
+
+
+def test_sso_signup_without_a_draft_is_refused(world, clock, google_on):
+    clock.set(at("2026-10-12", "21:00"))
+    assert Client().get("/api/auth/sso/signup").status_code == 404
+    assert Client().post("/api/auth/sso/signup", {"requested_weekday": 1, "phone": "050-7654321"}).status_code == 400
+
+
+def test_sso_registration_needs_a_phone_number(world, clock, google_on, monkeypatch, db):
+    clock.set(at("2026-10-12", "21:00"))
+    c, _ = _start_sso(monkeypatch, "780", "no.phone@x.test", "S-f", "N-f")
+    assert c.post("/api/auth/sso/signup", {"requested_weekday": 3}).status_code == 422
+    assert c.post("/api/auth/sso/signup", {"requested_weekday": 3, "phone": "  "}).status_code == 422
+    assert db.scalar(select(User.id).where(User.email == "no.phone@x.test")) is None
