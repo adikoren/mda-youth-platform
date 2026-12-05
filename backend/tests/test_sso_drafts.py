@@ -188,3 +188,33 @@ def test_the_downgrade_refuses_while_google_only_accounts_exist(world, clock, go
         assert conn.execute(text("SELECT to_regclass('public.sso_signups') IS NOT NULL")).scalar()
         assert conn.execute(text("SELECT count(*) FROM users WHERE password_hash IS NULL")).scalar() >= 1
         assert conn.execute(text("SELECT count(*) FROM external_identities WHERE subject = '911'")).scalar() == 1
+
+
+# ---------- corrective migration 0004: upgrade from the merged 0003 keeps live drafts and removes consumed ones ----------
+
+def test_corrective_0004_upgrades_a_database_that_applied_the_merged_0003(world, engine, db):
+    """A database that ran the merged 0003 (with used_at and no identity constraint) must upgrade cleanly. Consumed
+    drafts are removed, duplicates keep only the newest draft, and the new constraint is then enforced."""
+    cfg = Config(os.path.join(BACKEND_DIR, "alembic.ini"))
+    cfg.set_main_option("script_location", os.path.join(BACKEND_DIR, "migrations"))
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.downgrade(cfg, "0003")
+        conn.execute(text("DELETE FROM sso_signups"))
+        conn.execute(text("""
+            INSERT INTO sso_signups (id, provider, subject, email, full_name, token_hash, created_at, expires_at, used_at)
+            VALUES
+              (gen_random_uuid(), 'google', 'old-1', 'a@x.test', 'A', repeat('1', 64),
+               now() - interval '20 min', now() - interval '5 min', NULL),
+              (gen_random_uuid(), 'google', 'old-1', 'a@x.test', 'A', repeat('2', 64),
+               now() - interval '2 min', now() + interval '10 min', NULL),
+              (gen_random_uuid(), 'google', 'done', 'b@x.test', 'B', repeat('3', 64),
+               now() - interval '1 min', now() + interval '10 min', now())
+        """))
+        command.upgrade(cfg, "head")
+    with engine.connect() as conn:
+        rows = conn.execute(text("SELECT subject, token_hash FROM sso_signups ORDER BY subject")).all()
+        assert [r[0] for r in rows] == ["old-1"]           # the consumed draft is gone; one draft per identity remains
+        assert rows[0][1] == "2" * 64                      # the newest one was kept
+        assert conn.execute(text("""SELECT count(*) FROM pg_indexes
+                                    WHERE indexname = 'ix_sso_signups_expires_at'""")).scalar() == 1
