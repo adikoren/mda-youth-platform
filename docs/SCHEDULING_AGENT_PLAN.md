@@ -58,11 +58,17 @@
   reason shown on the card; the Saturday manager sees and confirms only Saturday, and is refused on Thursday (and vice versa);
   the agent's facts for the next Thursday equal the cards.
 
+- Browser, 2026-12-05 (isolated stack, phone width): the exception approval from the proposal (fixed: it reloaded a
+  non-existent proposal and showed "ההצעה לא נמצאה"); the stale banner naming what changed ("אישורי החריגה") and "בנייה
+  מחדש" producing a proposal that includes the approved trainee; the repair diff (+ for the refill, a struck-through removal
+  with its reason); the boarding-position fact now matches the list (fixed: it counted only unseated people). After a real
+  purge of the UI database: the home-day manager opens cards (confirmed date kept) and the trainee list; after a home-day
+  change the former manager gets "הפרופיל לא נמצא" and the trainee leaves their list. Tests: `tests/test_card_access.py`.
+
 ### Implemented but not verified
-- Any real Claude call: no `ANTHROPIC_API_KEY` is configured on this machine. `tests/test_agent_live.py` runs a synthetic check
+- **UNVERIFIED: any real Claude call.** No `ANTHROPIC_API_KEY` is configured on this machine; the live test has never run. `tests/test_agent_live.py` runs a synthetic check
   when `ANTHROPIC_API_KEY` and `MDA_AGENT_LIVE=1` are set. The prompt (`select_v3`, D-97) has only been exercised by a scripted fake.
-- In the browser: the repair diff view, the exception-approval button, the stale banner and "בנייה מחדש", version comparison in
-  the UI, and share revocation from the UI (all covered by API tests, not clicked).
+- In the browser: version comparison in the UI and share revocation from the UI (covered by API tests, not clicked).
 - Desktop width and dark mode of the new screens (attendance included).
 - The purge on a real-sized database (tested on synthetic data only), and the attendance screen's "removed/added since
   confirmation" labels in the browser (covered by API tests).
@@ -78,15 +84,13 @@
    `select_v1`) when Adi agrees.
 
 ### Unresolved product decisions
-1. **Republication notifications (D-62) versus "do not notify everyone":** D-62 (approved 2026-10-16) notifies every volunteer
-   assigned or waiting on the date when a republication changes anything. Keep D-62, or notify only people whose own seat,
-   shift or boarding place changed? Unchanged until decided.
+1. ~~Republication notifications~~ — decided 2026-12-05: only affected volunteers are notified (D-62 revised).
 2. **Real data to the model:** short ids are not anonymization of free text (guidance, circumstances, feedback can contain
    names); agent mode stays off in production until this is decided.
 3. **Precedence between preference inputs** (not blocking; the agent explains and marks uncertainty): last-participation gap
    versus guidance; a trainee's waiting on the boarding order versus fewer rides.
 4. ~~Card visibility after the purge~~ — decided 2026-12-05 (D-98): day managers always see their home-day volunteers' cards.
-5. **Production migration state:** not verifiable from here (see "Migrations").
+5. ~~Production migration state~~ — verified 2026-12-05: production is at develop's 0004; see "Migrations".
 6. **Confirm:** proposals append evening trainees to the boarding order (shown in the diff) so D-88 stays consistent; and a
    repair may propose a broader mentor move for any ambulance in scope with trainees and no mentor, even when that gap existed
    before the repair (always marked "broader", applied only by the manager).
@@ -111,24 +115,28 @@ active guidance (with refs); Saturday either-shift people and approvals; the cir
 version's seats. Never names, user ids, emails, phones, sensitive notes or their shares, or mentor feedback. Short ids are not
 anonymization: free text written by managers can still identify people.
 
-## Migrations (state on 2026-12-05)
+## Migrations (verified 2026-12-05)
 
-- This branch: `0001 → 0002 → 0003_volunteer_participation → 0004_schedule_proposals → 0005_shift_exceptions_and_fill_proposals →
-  0006_card_notes → 0007_proposal_versions_and_repairs → 0008_confirmed_attendance`. 0008 is forward-only: it drops the
-  per-date `volunteer_participation` of 0003 (published seats, never attendance, so nothing is carried over) and creates the
-  one-row-per-volunteer summary, `shift_attendance`, the shift confirmation columns and `activity_days.retention_purged_at`.
-  Earlier migrations were not rewritten. Upgrade, downgrade to 0007 and upgrade again were run on a scratch database.
-- `origin/develop`: `0001 → 0002 → 0003_sso_registration → 0004_sso_draft_lifecycle`; `origin/feature/remember-me` adds
-  `0005_remember_me`. Revision ids 0003, 0004 and 0005 therefore exist on both lines with different contents.
-- Local databases: `mda_agent_test`, `mda_agent2_test`, `mda_agent_ui` are at 0008 (synthetic, this branch); `mda_test` and
-  `mda_e2e` are at "0005" and `mda_compat_test` at "0004" of the develop/remember-me line (none of this branch's tables);
-  `mda` (demo) is at 0002.
-- Production: **not verified.** `docs/DEPLOYMENT.md` on `develop` lists the deployed API code as "Unknown"; the 2026-11-28
-  release note said production was at 0002. Deployments have been manual, so "not pushed" does not prove "not applied".
-- Before merging: read `alembic_version` and check for `volunteer_participation`, `schedule_proposals`, `card_notes` and the
-  SSO tables on production (DEPLOYMENT.md 4.4). If none of this branch's tables exist there, give this branch's migrations new
-  unique ids after the then-current `develop` head (checked at that time, not assumed). If any exist, stop and plan the path
-  by hand: two different revisions cannot share an id.
+- **Production (read-only inspection over SSH, 2026-12-05):** the API runs from `/opt/mda` (not a git checkout); its
+  migration files are 0001–0004 and byte-identical (SHA-256) to `origin/develop`'s; `alembic_version` is **0004**
+  (`0004_sso_draft_lifecycle`); `sso_signups` exists with develop's indexes and `users.password_hash` is nullable; none of this
+  branch's tables exist (`volunteer_participation`, `schedule_proposals`, `shift_pair_exceptions`, `card_notes`,
+  `card_note_shares`, `shift_attendance`). So no migration of this branch was ever applied in production. Queries ran in a
+  read-only session (`default_transaction_read_only=on`); nothing was changed.
+- **`origin/develop` and `origin/main`:** `0001 → 0002 → 0003_sso_registration → 0004_sso_draft_lifecycle`. Remember Me's
+  `0005_remember_me` was removed from the release and lives only on `feature/remember-me`.
+- **This branch:** `0001 → 0002` (identical to develop's) `→ 0003_volunteer_participation → 0004_schedule_proposals →
+  0005_shift_exceptions_and_fill_proposals → 0006_card_notes → 0007_proposal_versions_and_repairs → 0008_confirmed_attendance`.
+  Ids 0003 and 0004 collide with develop's; this branch's migrations exist only in disposable local test databases
+  (`mda_agent_test`, `mda_agent2_test`, `mda_agent_ui`).
+- **Proposed path (not done; needs approval):** merge `origin/develop` into this branch, then give this branch's six migrations
+  new ids after develop's head: `0005` (participation) … `0010` (confirmed attendance), the first with `down_revision = "0004"`.
+  Optional simplification, safe because nothing was applied anywhere persistent: fold 0003 (create the per-date
+  participation table and backfill) and 0008's drop of it into one migration that creates only the final tables. Then run
+  `alembic upgrade head` on a copy of develop's schema at 0004 (and downgrade to 0004), the full suite, and re-check the
+  head immediately before merging in case `develop` gained a migration (for example Remember Me) in the meantime.
+- Re-run the inspection before any release with:
+  `ssh root@188.166.161.195 'ls /opt/mda/migrations/versions; sudo -u postgres env PGOPTIONS="-c default_transaction_read_only=on" psql -X -d mda -Atc "select version_num from alembic_version"'`
 
 ## Personal data locations for the planned account erasure (new or changed on this branch)
 
