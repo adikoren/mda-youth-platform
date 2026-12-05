@@ -42,7 +42,9 @@ def request_reset(db: Session, email: str, ip: str, now: datetime) -> PendingRes
     if not reset_ip_limiter.allow(ip) or not reset_email_limiter.allow(email):
         return None
     user = db.scalar(select(User).where(User.email == email))
-    if user is None or user.password_hash is None or user.status == "inactive":
+    # Google-only accounts (no password yet) get the same link: the mailbox proves ownership, and the reset is how such
+    # a person chooses a password. Inactive accounts never get one.
+    if user is None or user.status == "inactive":
         return None
     # A new request replaces any earlier unused link for this account.
     db.execute(update(PasswordReset).where(PasswordReset.user_id == user.id, PasswordReset.used_at.is_(None))

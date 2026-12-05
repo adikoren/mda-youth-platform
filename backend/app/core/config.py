@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     google_client_id: str = ""
     google_client_secret: str = ""
     oauth_state_minutes: int = 10
+    # A Google registration waits this long for the weekday and phone before it must start again.
+    sso_draft_minutes: int = 15
 
     @field_validator("database_url", "test_database_url")
     @classmethod

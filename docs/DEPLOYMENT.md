@@ -299,3 +299,33 @@ Remove if present: `MDA_MAILJET_API_KEY`, `MDA_MAILJET_API_SECRET`, `MDA_GMAIL_C
 ## Worker and automatic registration dates (D-85)
 
 The worker (`app.notifications.worker`, service `mda-worker`) opens registration dates at their configured time, sends reminders and delivers the outbox. Registration opens automatically only while the worker runs. Check its log after every deploy: a `pass:` line means it is running. `MDA_WORKER_POLL_SECONDS` is limited to 5 to 60 seconds.
+
+## Migration 0003: rollback and recovery (Google sign-in release)
+
+Scope: `0003_sso_registration` makes `users.password_hash` nullable (accounts that sign in with Google only) and adds
+the `sso_signups` table (one pending registration draft per Google identity). Nothing in it deletes or rewrites an
+existing account.
+
+**Deploy order (roll forward):**
+1. Back up the database first (`pg_dump -Fc mda > mda-before-0003-<date>.dump`) and keep the file off the droplet's
+   application folder.
+2. Deploy the new code, then run `/opt/mda/venv/bin/alembic upgrade head` from `/opt/mda` with `MDA_DATABASE_URL` set.
+3. Restart `mda-api` and `mda-worker`, then check `GET /api/health` and `GET /api/auth/capabilities`.
+
+**Rollback is not a schema downgrade.** The downgrade is refused by design while any account has no password. The
+refusal names the count and stops before any change. Restoring NOT NULL would mean deleting Google-only accounts or
+inventing passwords for them, and that is never done. Do not work around the refusal by editing the database.
+
+**Compatibility with the previous application version:** the previous release reads `password_hash` as a required
+string. A Google-only account (NULL hash) can make that release's password login fail for that one account. It does
+not corrupt or delete data. If the previous release must be run after this migration, first confirm the impact with
+`SELECT count(*) FROM users WHERE password_hash IS NULL;`. Prefer shipping a fix forward over running the old release.
+
+**If the migration itself fails part way:** PostgreSQL applies the migration in one transaction, so a failure leaves
+the schema unchanged. Read the error in `journalctl -u mda-api`, fix the cause, and run `upgrade head` again.
+
+**Recovery from a bad release:** restore the backup taken in step 1 into a new database, check it, and switch
+`MDA_DATABASE_URL` only after the owner approves. Do not restore over the live database while the API is running.
+
+**Automated checks:** `backend/tests/test_sso_drafts.py::test_the_downgrade_refuses_while_google_only_accounts_exist`
+verifies the refusal and that nothing changed.

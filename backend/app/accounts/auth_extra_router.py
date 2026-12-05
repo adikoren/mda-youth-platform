@@ -133,9 +133,10 @@ def google_callback(code: str = "", state: str = "", error: str = "", db: Sessio
     if outcome.purpose == "link":
         return RedirectResponse(f"{base}/profile?google=linked", status_code=302)
     if outcome.purpose == "signup":
-        # New Google identity: the person chooses a weekday on the next page. The cookie is single use and short-lived.
+        # New Google identity: the person chooses a weekday on the next page. The cookie is short-lived; the draft
+        # behind it is single use and is replaced on every new sign-in.
         response = RedirectResponse(f"{base}/signup/google", status_code=302)
-        response.set_cookie(SSO_COOKIE, outcome.draft_token, max_age=SSO_MINUTES * 60, httponly=True,
+        response.set_cookie(SSO_COOKIE, outcome.draft_token, max_age=get_settings().sso_draft_minutes * 60, httponly=True,
                             secure=get_settings().cookie_secure, samesite="lax", path="/")
         return response
     response = RedirectResponse(f"{base}/", status_code=302)
@@ -148,7 +149,7 @@ def google_callback(code: str = "", state: str = "", error: str = "", db: Sessio
 # ---- SSO registration (Google): a new identity chooses a weekday, then waits for a manager's approval ----
 
 SSO_COOKIE = "mda_sso_signup"
-SSO_MINUTES = 30
+ACCOUNT_EXISTS = ("account_exists", "כבר יש חשבון עם כתובת המייל הזו. התחברו עם מייל וסיסמה, ואז קשרו את Google מהפרופיל.")
 
 
 class SsoSignupIn(BaseModel):
@@ -158,17 +159,21 @@ class SsoSignupIn(BaseModel):
     phone: str = Field(min_length=7, max_length=32, pattern=r"^[0-9+\-\s()]{7,32}$")  # required
 
 
-def _draft(db: Session, request: Request, now: datetime) -> SsoSignup | None:
+def _draft_for_request(db: Session, request: Request, now: datetime, lock: bool = False) -> SsoSignup | None:
+    """The draft named by the cookie, if it is still valid. Only a SHA-256 hash of the cookie is compared.
+    lock=True takes a row lock that lasts until the transaction ends, so two completions cannot both succeed."""
     token = request.cookies.get(SSO_COOKIE)
     if not token:
         return None
-    return db.scalar(select(SsoSignup).where(SsoSignup.token_hash == token_hash(token), SsoSignup.used_at.is_(None),
-                                             SsoSignup.expires_at > now))
+    stmt = select(SsoSignup).where(SsoSignup.token_hash == token_hash(token), SsoSignup.expires_at > now)
+    if lock:
+        stmt = stmt.with_for_update()
+    return db.scalar(stmt)
 
 
 @router.get("/sso/signup")
 def sso_signup_details(request: Request, db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
-    draft = _draft(db, request, now)
+    draft = _draft_for_request(db, request, now)
     if draft is None:
         raise not_found("sso_signup_missing", "פג תוקף ההרשמה. נסו להתחבר שוב עם Google.")
     return {"email": draft.email, "full_name": draft.full_name}
@@ -176,26 +181,29 @@ def sso_signup_details(request: Request, db: Session = Depends(get_db), now: dat
 
 @router.post("/sso/signup", status_code=201)
 def sso_signup(body: SsoSignupIn, request: Request, db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
-    draft = _draft(db, request, now)
+    """Completes the registration in ONE transaction: the account, the Google identity, the audit row and the
+    draft's deletion commit together or not at all. A refusal leaves the draft in place, so the person can retry
+    (validation errors, conflicts) without repeating Google sign-in. A completed draft is deleted, so it can't be replayed."""
+    draft = _draft_for_request(db, request, now, lock=True)
     if draft is None:
+        db.rollback()
         raise AppError(400, "sso_signup_missing", "פג תוקף ההרשמה. נסו להתחבר שוב עם Google.")
-    draft.used_at = now  # single use, whatever the outcome below
-    response = JSONResponse({"status": "pending"}, status_code=201)
-    response.delete_cookie(SSO_COOKIE, path="/")
-    # The same answer whether or not an account with this address already exists, so no account is revealed.
     if db.scalar(select(User.id).where(User.email == draft.email)) is not None:
-        db.commit()
-        return response
+        db.rollback()  # the draft stays: the person can sign in with the password and link Google instead
+        raise conflict(ACCOUNT_EXISTS[0], ACCOUNT_EXISTS[1])
     user = User(email=draft.email, full_name=draft.full_name, phone=body.phone.strip(),
                 password_hash=None, status="pending", requested_weekday=body.requested_weekday, created_at=now)
     db.add(user)
     try:
-        db.flush()
+        db.flush()  # a concurrent account with this address is caught by the unique constraint
+        db.add(ExternalIdentity(provider=draft.provider, subject=draft.subject, user_id=user.id, created_at=now))
+        db.delete(draft)  # consumed: its personal details are not kept
+        record(db, actor_id=user.id, action="sso_signup", object_type="user", object_id=user.id, now=now)
+        response = JSONResponse({"status": "pending"}, status_code=201)
+        response.delete_cookie(SSO_COOKIE, path="/")
+        _issue_session(db, response, user, now)
+        db.commit()
     except IntegrityError:
-        db.rollback()
-        raise conflict("sso_signup_conflict", "לא ניתן להשלים את ההרשמה. נסו להתחבר שוב.")
-    db.add(ExternalIdentity(provider=draft.provider, subject=draft.subject, user_id=user.id, created_at=now))
-    record(db, actor_id=user.id, action="sso_signup", object_type="user", object_id=user.id, now=now)
-    _issue_session(db, response, user, now)
-    db.commit()
+        db.rollback()  # nothing was created; the draft is still there
+        raise conflict(ACCOUNT_EXISTS[0], ACCOUNT_EXISTS[1])
     return response

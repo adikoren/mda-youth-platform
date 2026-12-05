@@ -17,6 +17,7 @@ from app.accounts.models import DayMembership, User, VolunteerLevel
 from app.core.config import get_settings
 from app.core.db import session_factory
 from app.core.timeutil import SATURDAY, local_dt, local_midnight_after, local_today, local_weekday
+from app.accounts.google import purge_expired_drafts
 from app.days.auto_open import ensure_open_dates
 from app.days.models import ActivityDay
 from app.scheduling.retention import purge_expired
@@ -187,7 +188,10 @@ def run_once(now: datetime | None = None) -> dict:
         stats = deliver_batch(db, now)
     with session_factory()() as db:
         purged = purge_expired(db, now)  # schedule retention: two months after a date's last shift
-    return {"dates_created": len(opened), "reminders_created": created, "schedule_versions_purged": purged["versions"], **stats}
+    with session_factory()() as db:
+        drafts = purge_expired_drafts(db, now)  # unfinished Google registrations whose time has run out
+    return {"dates_created": len(opened), "reminders_created": created, "schedule_versions_purged": purged["versions"],
+            "sso_drafts_purged": drafts, **stats}
 
 
 def main() -> None:
