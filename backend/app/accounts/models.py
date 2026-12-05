@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, SmallInteger, String, text
+from sqlalchemy import CheckConstraint, ForeignKey, Index, SmallInteger, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -16,7 +16,8 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True)  # stored normalized (lower/stripped)
     full_name: Mapped[str] = mapped_column(String(120))
     phone: Mapped[str | None] = mapped_column(String(32))
-    password_hash: Mapped[str] = mapped_column(String(255))
+    # NULL for an SSO-registered account: it has no password and signs in only with its provider.
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="pending")
     requested_weekday: Mapped[int | None] = mapped_column(SmallInteger)  # signup hint only, grants nothing
     approved_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
@@ -145,6 +146,27 @@ class PasswordReset(Base):
     created_at: Mapped[datetime] = tstz()
     expires_at: Mapped[datetime] = tstz()
     used_at: Mapped[datetime | None] = tstz(nullable=True)
+
+
+class SsoSignup(Base):
+    """A pending SSO registration: the Google identity is verified, the person still has to choose a weekday.
+    One row per identity at most (a resume rotates the token and replaces the row's contents). Only a SHA-256 hash
+    of the cookie token is stored. The row is deleted when the registration is completed or when it expires."""
+
+    __tablename__ = "sso_signups"
+    __table_args__ = (
+        UniqueConstraint("provider", "subject", name="uq_sso_signups_identity"),
+        Index("ix_sso_signups_expires_at", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    provider: Mapped[str] = mapped_column(String(16))
+    subject: Mapped[str] = mapped_column(String(255))
+    email: Mapped[str] = mapped_column(String(320))
+    full_name: Mapped[str] = mapped_column(String(120))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = tstz()
+    expires_at: Mapped[datetime] = tstz()
 
 
 class ExternalIdentity(Base):
