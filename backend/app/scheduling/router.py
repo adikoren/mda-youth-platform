@@ -100,7 +100,8 @@ def my_next_assignment(actor: Actor = Depends(get_active_actor), db: Session = D
 
 
 @router.get("/people/{user_id}")
-def person_profile(user_id: uuid.UUID, actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db)):
+def person_profile(user_id: uuid.UUID, actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db),
+                   now: datetime = Depends(now_dep)):
     """A volunteer's personal profile, for the viewers allowed by app.access.policies.can_view_profile."""
     from app.access.policies import can_view_profile
     from app.accounts.models import User
@@ -122,7 +123,9 @@ def person_profile(user_id: uuid.UUID, actor: Actor = Depends(get_active_actor),
 
         out["late_cancellations"] = dated(participation.late_cancellations(db, {user_id}, limit=10))
         out["boarding_only"] = dated(participation.boarding_only(db, {user_id}, limit=10))
-        last = participation.last_shift_dates(db, {user_id}).get(user_id)
+        # The last shift that actually happened: a published seat on a later date is a future assignment (D-93).
+        from app.core.timeutil import local_today
+        last = participation.last_shift_dates(db, {user_id}, before=local_today(now)).get(user_id)
         out["last_shift_date"] = last.isoformat() if last else None
         if p.level == "trainee":
             from app.mentoring.service import progress_for  # D-39: rides + corrections, permanent

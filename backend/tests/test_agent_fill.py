@@ -99,8 +99,11 @@ def test_scope_follows_the_day_and_saturday_managers(world, db, thursday):
 def test_everyone_fits_so_everyone_is_placed_and_free_places_are_marked(world, db, thursday):
     p = generate(thu_mgr(), world, THU, db)
     ev = evening_of(p)
-    assert ev["choice"] is None and ev["vacancies"] == 6
+    assert ev["vacancies"] == 6 and p["proposal"]["agent"]["status"] == "not_needed"
     assert placed(p) == {world.uid(k) for k in ("thu_mentor", "thu_youth", "thu_trainee", "thu_trainee2")}
+    # Evening trainees go on the boarding order (visible in the diff) and take places by D-88, never hidden.
+    added = [c["user_id"] for c in p["proposal"]["changes"] if c["op"] == "boarding_add"]
+    assert sorted(added) == sorted([world.uid("thu_trainee"), world.uid("thu_trainee2")])
     assert sum(u["places"] for u in ev["unfilled"]) == 2  # a partial proposal is still ready
     r = thu_mgr().post(f"/api/manage/proposals/{p['id']}/apply")
     assert r.status_code == 200 and r.json()["seats_added"] == 4
@@ -147,7 +150,12 @@ def test_an_explicit_boarding_change_still_rebuilds_trainee_seats(world, db, thu
     first, second = ev["slots"][0]["slot_key"], ev["slots"][1]["slot_key"]
     p = generate(c, world, THU, db)
     assert c.post(f"/api/manage/proposals/{p['id']}/apply").status_code == 200
-    assert world.uid("thu_trainee2") in crew(c, world, THU)[second]  # where the proposal seated them
+    # The proposal put both trainees on the boarding order and seated them by D-88 (first ambulance first)...
+    assert {world.uid("thu_trainee"), world.uid("thu_trainee2")} <= set(crew(c, world, THU)[first])
+    # ...the manager moves one by hand; only an explicit boarding-order save rebuilds the trainee seats.
+    assert c.post(f"/api/manage/shifts/{ev['id']}/move",
+                  {"user_id": world.uid("thu_trainee2"), "to_slot_key": second}).status_code == 200
+    assert world.uid("thu_trainee2") in crew(c, world, THU)[second]
     entries = [{"user_id": world.uid(k), "shift_id": ev["id"]} for k in ("thu_trainee2", "thu_trainee")]
     assert c.put(f"/api/manage/days/{world.day(THU)}/boarding", {"entries": entries}).status_code == 200
     after = crew(c, world, THU)  # D-88: top of the order first, first ambulance first
@@ -179,9 +187,11 @@ def test_without_the_agent_contested_places_stay_open_and_apply_is_not_blocked(w
         set_capacity(c, sl["slot_key"], 1)
     p = generate(c, world, THU, db)
     ev = evening_of(p)
-    assert ev["placements"] == [] and ev["choice"]["places"] == 2 and ev["choice"]["selected"] is None
-    assert len(ev["choice"]["candidates"]) == 4 and p["open_choices"] == ["evening"]
+    assert ev["placements"] == [] and sum(u["places"] for u in ev["unfilled"]) == 2
+    assert len(ev["eligible"]) == 4 and p["open_choices"] == ["evening"]
     assert ev["unfilled_reason"] == "agent_unavailable" and p["proposal"]["agent"]["code"] == "agent_off"
+    assert c.post(f"/api/manage/proposals/{p['id']}/apply").json()["seats_added"] == 0  # not blocked
+    p = generate(c, world, THU, db)
     url = f"/api/manage/proposals/{p['id']}/choices"
     three = [world.uid(k) for k in ("thu_mentor", "thu_youth", "thu_trainee")]
     assert c.post(url, {"shift": "evening", "user_ids": three}).json()["code"] == "too_many_chosen"
@@ -189,8 +199,11 @@ def test_without_the_agent_contested_places_stay_open_and_apply_is_not_blocked(w
     chosen = [world.uid("thu_trainee"), world.uid("thu_mentor")]
     r = c.post(url, {"shift": "evening", "user_ids": chosen})
     assert r.status_code == 200 and placed(r.json()) == set(chosen) and r.json()["open_choices"] == []
-    assert evening_of(r.json())["choice"]["by"] == "manager"
-    assert c.post(f"/api/manage/proposals/{p['id']}/apply").json()["seats_added"] == 2
+    v2 = r.json()
+    assert v2["revision"] == 2 and v2["parent_id"] == p["id"]  # the manager's choice is a new version
+    assert c.get(f"/api/manage/proposals/{p['id']}").json()["status"] == "superseded"
+    assert c.post(f"/api/manage/proposals/{p['id']}/apply").json()["code"] == "proposal_superseded"
+    assert c.post(f"/api/manage/proposals/{v2['id']}/apply").json()["seats_added"] == 2
     assert {u for users in crew(c, world, THU).values() for u in users} == set(chosen)
 
 
@@ -201,7 +214,7 @@ def test_the_manager_may_choose_fewer_and_leave_places_unfilled(world, db, thurs
     p = generate(c, world, THU, db)
     r = c.post(f"/api/manage/proposals/{p['id']}/choices", {"shift": "evening", "user_ids": [world.uid("thu_youth")]})
     assert sum(u["places"] for u in evening_of(r.json())["unfilled"]) == 1
-    assert c.post(f"/api/manage/proposals/{p['id']}/apply").json()["seats_added"] == 1
+    assert c.post(f"/api/manage/proposals/{r.json()['id']}/apply").json()["seats_added"] == 1
 
 
 # ---------------- double shifts and approvals ----------------
@@ -254,12 +267,14 @@ def test_saturday_manual_choice_is_one_shift_per_person(world, db, saturday):
     p = generate(c, world, SAT, db)
     assert p["open_choices"] == ["morning", "evening"]
     assert placed(p, "morning") == set() and placed(p, "evening") == set()
-    url = f"/api/manage/proposals/{p['id']}/choices"
-    assert c.post(url, {"shift": "morning", "user_ids": [world.uid("mon_vol")]}).status_code == 200
+    v2 = c.post(f"/api/manage/proposals/{p['id']}/choices", {"shift": "morning", "user_ids": [world.uid("mon_vol")]})
+    assert v2.status_code == 200
+    url = f"/api/manage/proposals/{v2.json()['id']}/choices"
     r = c.post(url, {"shift": "evening", "user_ids": [world.uid("mon_vol")]})
     assert r.status_code == 409 and r.json()["code"] == "double_shift_needs_approval"
-    assert c.post(url, {"shift": "evening", "user_ids": [world.uid("thu_mentor")]}).status_code == 200
-    assert c.post(f"/api/manage/proposals/{p['id']}/apply").json()["seats_added"] == 2
+    v3 = c.post(url, {"shift": "evening", "user_ids": [world.uid("thu_mentor")]})
+    assert v3.status_code == 200
+    assert c.post(f"/api/manage/proposals/{v3.json()['id']}/apply").json()["seats_added"] == 2
     assert world.uid("mon_vol") in {u for us in crew(c, world, SAT, "morning").values() for u in us}
 
 
@@ -269,10 +284,11 @@ def test_saturday_both_shifts_with_the_saturday_managers_approval(world, db, sat
     assert c.post(f"/api/manage/days/{world.day(SAT)}/exceptions",
                   {"user_id": world.uid("mon_vol"), "pair": "morning_evening"}).status_code == 201
     p = generate(c, world, SAT, db)
-    url = f"/api/manage/proposals/{p['id']}/choices"
-    assert c.post(url, {"shift": "morning", "user_ids": [world.uid("mon_vol")]}).status_code == 200
-    assert c.post(url, {"shift": "evening", "user_ids": [world.uid("mon_vol")]}).status_code == 200
-    assert c.post(f"/api/manage/proposals/{p['id']}/apply").json()["seats_added"] == 2
+    v2 = c.post(f"/api/manage/proposals/{p['id']}/choices", {"shift": "morning", "user_ids": [world.uid("mon_vol")]})
+    v3 = c.post(f"/api/manage/proposals/{v2.json()['id']}/choices",
+                {"shift": "evening", "user_ids": [world.uid("mon_vol")]})
+    assert v3.status_code == 200
+    assert c.post(f"/api/manage/proposals/{v3.json()['id']}/apply").json()["seats_added"] == 2
 
 
 # ---------------- stale proposals: revalidated at apply, nothing written ----------------

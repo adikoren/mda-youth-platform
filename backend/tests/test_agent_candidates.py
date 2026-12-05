@@ -191,6 +191,7 @@ def test_last_shift_survives_schedule_retention(world, db, clock):
     purge_expired(db, at("2026-12-31", "12:00"))  # THU's schedule rows are deleted (D-64)
     db.commit()
     assert db.scalar(select(Assignment.id).limit(1)) is None
+    clock.set(NEXT)  # read after THU has happened: a future seat is not yet a last shift
     card = admin().get(f"/api/people/{world.uid('thu_trainee')}").json()
     assert card["last_shift_date"] == THU
     assert admin().get(f"/api/people/{world.uid('thu_trainee2')}").json()["boarding_only"] == \
@@ -205,11 +206,14 @@ def test_republication_replaces_rows_but_keeps_an_earlier_cancellation(world, cl
     board(c, world.day(THU))
     assert c.post(f"/api/manage/shifts/{ev['id']}/unassign", {"user_id": world.uid("thu_trainee")}).status_code == 200
     assert publish(c, world.day(THU)).status_code == 200
+    clock.set(NEXT)  # read after THU has happened
     trainee = admin().get(f"/api/people/{world.uid('thu_trainee')}").json()
     assert trainee["last_shift_date"] is None  # removed in the new version: no longer a shift
     youth = admin().get(f"/api/people/{world.uid('thu_youth')}").json()
     assert youth["late_cancellations"] == [{"date": THU, "shift": "evening"}]
     assert admin().get(f"/api/people/{world.uid('thu_mentor')}").json()["last_shift_date"] == THU
+    clock.set(PUB)  # before the date, the same published seat is a future assignment, not a last shift
+    assert admin().get(f"/api/people/{world.uid('thu_mentor')}").json()["last_shift_date"] is None
 
 
 def test_migration_backfill_matches_live_recording(world, db, clock):

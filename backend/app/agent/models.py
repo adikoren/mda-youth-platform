@@ -8,8 +8,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.db import Base
 from app.core.types import check_in, tstz, uuid_pk
 
-PROPOSAL_KINDS = ("full", "replacement", "fill")  # "fill" is the approved flow (D-92); the others are retired
-PROPOSAL_STATUSES = ("queued", "running", "ready", "failed", "applied", "discarded")
+# "fill" (D-92/D-93/D-95) and "repair" (D-96) are the approved flows; "full" and "replacement" are retired.
+PROPOSAL_KINDS = ("full", "replacement", "fill", "repair")
+# "superseded": a newer version (revision) of the same proposal exists; it can no longer be applied.
+PROPOSAL_STATUSES = ("queued", "running", "ready", "failed", "applied", "discarded", "superseded")
 
 
 class ScheduleProposal(Base):
@@ -47,3 +49,10 @@ class ScheduleProposal(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     applied_at: Mapped[datetime | None] = tstz(nullable=True)
     applied_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    # Versions (D-96): a revision points at the version it revises; feedback is for that one run only and never
+    # becomes card guidance; locks are seats/entries that must not move; scope limits a repair.
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("schedule_proposals.id"))
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    feedback: Mapped[str | None] = mapped_column(Text)
+    locks: Mapped[list | None] = mapped_column(JSONB)
+    scope: Mapped[dict | None] = mapped_column(JSONB)

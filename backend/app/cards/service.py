@@ -338,12 +338,13 @@ def card_view(db: Session, actor: Actor, subject_id: uuid.UUID, now: datetime) -
 
 
 def scheduling_guidance(db: Session, actor: Actor, day: ActivityDay, subject_ids: set[uuid.UUID],
-                        now: datetime) -> dict[uuid.UUID, list[str]]:
-    """Active guidance texts for the scheduling model, for the volunteers this actor may read guidance of, active on
-    the date being scheduled. Guidance only: sensitive notes and their shares are never read here."""
+                        now: datetime) -> dict[uuid.UUID, list[dict]]:
+    """Active guidance for the scheduling model ({"id": note id, "text"}), for the volunteers this actor may read
+    guidance of, active on the date being scheduled. Guidance only: sensitive notes and their shares are never read
+    here."""
     if not subject_ids:
         return {}
-    out: dict[uuid.UUID, list[str]] = {}
+    out: dict[uuid.UUID, list[dict]] = {}
     rows = db.scalars(select(CardNote).where(CardNote.subject_id.in_(subject_ids), CardNote.kind == "guidance",
                                              CardNote.archived_at.is_(None),
                                              or_(CardNote.valid_from.is_(None), CardNote.valid_from <= day.local_date),
@@ -358,5 +359,5 @@ def scheduling_guidance(db: Session, actor: Actor, day: ActivityDay, subject_ids
             allowed[n.subject_id] = (is_relevant_manager(actor, home_weekday(db, n.subject_id))
                                      or (saturday_scope and day.local_date >= local_today(now)))
         if allowed[n.subject_id] and guidance_active(n, day.local_date):
-            out.setdefault(n.subject_id, []).append(n.content)
+            out.setdefault(n.subject_id, []).append({"id": str(n.id), "text": n.content})
     return out
