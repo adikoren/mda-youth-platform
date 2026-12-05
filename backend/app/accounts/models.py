@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, SmallInteger, String, text
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, SmallInteger, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -36,6 +36,9 @@ class AuthSession(Base):
     created_at: Mapped[datetime] = tstz()
     last_activity_at: Mapped[datetime] = tstz()
     revoked_at: Mapped[datetime | None] = tstz(nullable=True)
+    # Remember Me: True = up to 30 days from sign-in; False = a short session (see config). expires_at is the absolute end.
+    remember: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    expires_at: Mapped[datetime | None] = tstz(nullable=True)
 
 
 class VolunteerLevel(Base):
@@ -187,6 +190,7 @@ class OAuthState(Base):
     state_hash: Mapped[str] = mapped_column(String(64), unique=True)
     nonce_hash: Mapped[str] = mapped_column(String(64))
     purpose: Mapped[str] = mapped_column(String(16))  # "login" or "link"
+    remember: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # carried to the session on login
     user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = tstz()
     expires_at: Mapped[datetime] = tstz()

@@ -51,12 +51,12 @@ def _redirect_uri() -> str:
     return f"{base}/api/auth/google/callback"
 
 
-def start(db: Session, now: datetime, purpose: str, user_id=None) -> str:
+def start(db: Session, now: datetime, purpose: str, user_id=None, remember: bool = True) -> str:
     """Creates a single-use state and nonce and returns the Google consent URL."""
     if not enabled():
         raise GoogleError("not_configured")
     state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    db.add(OAuthState(state_hash=_hash(state), nonce_hash=_hash(nonce), purpose=purpose, user_id=user_id,
+    db.add(OAuthState(state_hash=_hash(state), nonce_hash=_hash(nonce), purpose=purpose, user_id=user_id, remember=remember,
                       created_at=now, expires_at=now + timedelta(minutes=get_settings().oauth_state_minutes)))
     db.commit()
     return AUTH_URL + "?" + urlencode({
@@ -99,7 +99,7 @@ def consume_state(db: Session, state: str, now: datetime) -> OAuthState:
         update(OAuthState)
         .where(OAuthState.state_hash == _hash(state), OAuthState.used_at.is_(None), OAuthState.expires_at > now)
         .values(used_at=now)
-        .returning(OAuthState.id, OAuthState.nonce_hash, OAuthState.purpose, OAuthState.user_id)
+        .returning(OAuthState.id, OAuthState.nonce_hash, OAuthState.purpose, OAuthState.user_id, OAuthState.remember)
     ).first()
     if row is None:
         db.rollback()
@@ -112,6 +112,7 @@ def consume_state(db: Session, state: str, now: datetime) -> OAuthState:
 class Outcome:
     purpose: str
     user: User | None  # set for a sign-in or a completed link
+    remember: bool = True  # Remember Me choice made before the Google step, applied to the session
     draft_token: str | None = None  # set for a new SSO registration (cookie value, single use)
 
 
@@ -150,4 +151,4 @@ def complete(db: Session, code: str, state: str, now: datetime) -> Outcome:
     user = db.get(User, linked.user_id)
     if user is None or user.status == "inactive":
         raise GoogleError("account_inactive")
-    return Outcome(purpose="login", user=user)
+    return Outcome(purpose="login", user=user, remember=st.remember)

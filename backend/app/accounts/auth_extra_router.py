@@ -83,11 +83,11 @@ def reset_password(body: ResetIn, db: Session = Depends(get_db), now: datetime =
 
 
 @router.get("/google/start")
-def google_start(db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
+def google_start(remember: bool = True, db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
     if not google.enabled():
         raise not_found()
     try:
-        url = google.start(db, now, "login")
+        url = google.start(db, now, "login", remember=remember)
     except google.GoogleError:
         raise not_found() from None
     return RedirectResponse(url, status_code=302)
@@ -139,7 +139,7 @@ def google_callback(code: str = "", state: str = "", error: str = "", db: Sessio
                             secure=get_settings().cookie_secure, samesite="lax", path="/")
         return response
     response = RedirectResponse(f"{base}/", status_code=302)
-    _issue_session(db, response, outcome.user, now)
+    _issue_session(db, response, outcome.user, now, remember=outcome.remember)
     record(db, actor_id=outcome.user.id, action="login_google", object_type="user", object_id=outcome.user.id, now=now)
     db.commit()
     return response

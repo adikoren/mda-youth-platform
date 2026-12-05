@@ -33,8 +33,13 @@ def csrf_protect(request: Request) -> None:
 
 
 def session_is_live(sess: AuthSession, now: datetime) -> bool:
-    idle = timedelta(days=get_settings().session_idle_days)
-    return sess.revoked_at is None and now - sess.last_activity_at < idle
+    s = get_settings()
+    if sess.revoked_at is not None:
+        return False
+    if sess.expires_at is not None and now >= sess.expires_at:  # absolute end, set at sign-in
+        return False
+    idle = timedelta(days=s.session_remember_days) if sess.remember else timedelta(hours=s.session_short_hours)
+    return now - sess.last_activity_at < idle
 
 
 def current_session(request: Request, db: Session, now: datetime) -> AuthSession | None:

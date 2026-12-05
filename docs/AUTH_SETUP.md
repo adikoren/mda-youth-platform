@@ -129,3 +129,34 @@ MDA_TEST_DATABASE_URL=postgresql+psycopg://<user>@localhost:5432/mda_test \
 ```
 
 The test database name must end in `_test`; the suite drops and recreates its schema.
+
+## 4. Remember Me and session policy
+
+**What the checkbox does.** "זכור אותי" is on by default on the login screen. The choice is sent with the password
+login, and it is carried through Google sign-in (`/api/auth/google/start?remember=1|0`), so both methods behave the same.
+
+| | Remember Me on (default) | Remember Me off |
+|---|---|---|
+| Cookie | persistent, Max-Age 30 days | browser-session cookie (no Max-Age) |
+| Absolute end (`sessions.expires_at`) | 30 days after sign-in | 12 hours after sign-in |
+| Idle timeout | 30 days without activity | 12 hours without activity |
+
+The lifetime is enforced on the server (`session_is_live`). A cookie that outlives the server-side session does
+nothing. Settings: `MDA_SESSION_REMEMBER_DAYS` (30), `MDA_SESSION_SHORT_HOURS` (12).
+
+**Decisions in this release, for the owner to confirm:**
+- The 12-hour "normal" session is a starting value. It is a configuration change, not a code change.
+- Remember Me sessions also end 30 days after sign-in even when used. This is stricter than the earlier rule
+  ("30 days of inactivity"), and it matches "up to 30 days" in the product requirement.
+- Manager accounts use the same policy. Stricter rules for managers (a shorter remember-me window, or a password
+  prompt before sensitive actions) are a product decision and are not implemented.
+
+**Session safety:**
+- Logging in ends any session the browser already held (session fixation).
+- Logout ends the session on the server, so a copied cookie stops working.
+- A password reset ends every session of that account (existing behaviour, still tested).
+- A blocked (inactive) account is refused on its next request.
+- Passwords are never stored in the browser (no localStorage or sessionStorage use for credentials).
+- Cookies: HttpOnly, SameSite=Lax, and Secure when `MDA_COOKIE_SECURE=true` (required behind HTTPS).
+
+**Not in scope:** passkeys, biometric sign-in and device management.
