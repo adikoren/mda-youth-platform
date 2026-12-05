@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { api, type ShiftKind } from "../api";
 import { LEVEL, SHIFT, fmtDate } from "../he";
-import { LevelBadge, Loading, Shell, WhatsAppLink, useLoad } from "../ui";
+import { LevelBadge, Loading, Shell, WhatsAppLink, errorText, useLoad } from "../ui";
 import { CardNotes } from "./CardNotes";
 
 // Personal profile. The server decides who may see it (self, Admin, Youth Manager, or a Day Manager for people
@@ -13,10 +14,14 @@ interface Profile {
   home_weekday: number | null;
   home_weekday_name: string | null;
   phone: string | null;
-  // Managers only: published participation the volunteer cancelled, and boarding places without an ambulance.
+  // Managers only (D-97). Last confirmed participation comes from attendance the date's manager confirmed (or a
+  // manual correction); a published seat is never participation. The lists below cover the last 60 days only.
   late_cancellations?: DatedShift[];
   boarding_only?: DatedShift[];
-  last_shift_date?: string | null;
+  last_confirmed_participation?: string | null;
+  attendance_pending?: number;
+  participation_correction?: { at: string; by: string | null; reason: string | null };
+  can_correct_participation?: boolean;
   progress?: { ride_count: number; last_ride_date: string | null };
 }
 
@@ -33,6 +38,51 @@ function DatedList({ title, items }: { title: string; items: DatedShift[] }) {
       {items.map((i) => (
         <span key={`${i.date}-${i.shift}`} className="muted">{fmtDate(i.date)} · {SHIFT[i.shift]}</span>
       ))}
+    </div>
+  );
+}
+
+// Manual correction of the last confirmed participation (D-97): the volunteer's home-day manager or an admin,
+// with a reason. It replaces the value; it does not bring back an earlier date whose records were deleted.
+function ParticipationCorrection({ userId, onSaved }: { userId: string; onSaved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState("");
+  const [none, setNone] = useState(false);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!open) {
+    return <button type="button" className="btn small ghost" onClick={() => setOpen(true)}>תיקון השתתפות אחרונה</button>;
+  }
+  async function save() {
+    setError(null);
+    setBusy(true);
+    try {
+      await api.post(`/api/people/${userId}/participation-correction`,
+        { last_participation: none ? null : value || null, reason });
+      setOpen(false);
+      onSaved();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="stack">
+      <span className="muted">התיקון מחליף את התאריך הנוכחי. תאריך קודם שהרשומות שלו נמחקו (60 יום) לא משוחזר.</span>
+      <label className="field">תאריך השתתפות אחרונה
+        <input type="date" value={value} disabled={none} onChange={(e) => setValue(e.target.value)} />
+      </label>
+      <label className="field"><input type="checkbox" checked={none} onChange={(e) => setNone(e.target.checked)} /> אין השתתפות מאושרת</label>
+      <label className="field">סיבה (חובה)
+        <input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />
+      </label>
+      {error && <div className="error" role="alert">{error}</div>}
+      <div className="row">
+        <button type="button" className="btn small" disabled={busy || !reason.trim() || (!none && !value)} onClick={save}>שמירה</button>
+        <button type="button" className="btn small ghost" onClick={() => setOpen(false)}>ביטול</button>
+      </div>
     </div>
   );
 }
@@ -65,19 +115,30 @@ export function ProfilePage() {
             <WhatsAppLink phone={d.phone} name={d.full_name} />
           </div>
         )}
-        {d.last_shift_date !== undefined && (
+        {d.last_confirmed_participation !== undefined && (
           <span className="muted">
-            {d.last_shift_date ? `משמרת אחרונה: ${fmtDate(d.last_shift_date)}` : "עדיין לא שובץ/ה במשמרת"}
+            {d.last_confirmed_participation
+              ? `השתתפות מאושרת אחרונה: ${fmtDate(d.last_confirmed_participation)}`
+              : "אין השתתפות מאושרת"}
+            {!!d.attendance_pending && ` · ${d.attendance_pending} משמרות ממתינות לאישור נוכחות`}
+          </span>
+        )}
+        {d.participation_correction && (
+          <span className="muted">
+            תוקן ידנית {fmtDate(d.participation_correction.at.slice(0, 10))}
+            {d.participation_correction.by && ` · ${d.participation_correction.by}`}
+            {d.participation_correction.reason && ` · ${d.participation_correction.reason}`}
           </span>
         )}
         {d.progress && (
           <span className="muted">
-            נסיעות: {d.progress.ride_count}
-            {d.progress.last_ride_date && ` · נסיעה אחרונה: ${fmtDate(d.progress.last_ride_date)}`}
+            מספר מקרים: {d.progress.ride_count}
+            {d.progress.last_ride_date && ` · מקרה אחרון: ${fmtDate(d.progress.last_ride_date)}`}
           </span>
         )}
-        <DatedList title="ביטל/ה לאחר פרסום" items={d.late_cancellations ?? []} />
-        <DatedList title="בסדר עלייה ללא שיבוץ" items={d.boarding_only ?? []} />
+        {d.can_correct_participation && <ParticipationCorrection userId={d.id} onSaved={p.reload} />}
+        <DatedList title="ביטל/ה לאחר פרסום (60 הימים האחרונים)" items={d.late_cancellations ?? []} />
+        <DatedList title="בסדר עלייה ללא שיבוץ (60 הימים האחרונים)" items={d.boarding_only ?? []} />
       </section>
       <CardNotes userId={d.id} />
     </Shell>
