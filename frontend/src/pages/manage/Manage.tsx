@@ -4,6 +4,7 @@ import { api, ApiError, type DaySummary, type Level, type ShiftKind } from "../.
 import { useAuth } from "../../auth";
 import { DAY_KIND, SHIFT, WEEKDAYS, WINDOW, dayTitle, fmtDateTime, fmtTime } from "../../he";
 import { LevelBadge, Loading, Shell, TimeRange, errorText, useLoad } from "../../ui";
+import { ProposalsPanel } from "./Proposals";
 import { TraineeList } from "../Journal";
 
 // Ordered boarding list entry (סדר עלייה). Being on the list is scheduled participation.
@@ -406,6 +407,8 @@ export function BoardPage() {
           </section>
         );
       })()}
+
+      <ProposalsPanel dayId={dayId!} onApplied={async () => { await load(); }} />
 
       <section className="card stack">
         <strong>סדר עלייה ({boardingDraft.length})</strong>

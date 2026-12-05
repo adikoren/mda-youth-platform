@@ -40,7 +40,15 @@ function DatedList({ title, items }: { title: string; items: DatedShift[] }) {
 export function ProfilePage() {
   const { userId } = useParams();
   const p = useLoad(() => api.get<Profile>(`/api/people/${userId}`), [userId]);
-  if (!p.data) return <Shell title="פרופיל" back="/"><Loading error={p.error} /></Shell>;
+  if (!p.data) {
+    // A Saturday manager may see a note shared with them without seeing the profile itself (D-94).
+    return (
+      <Shell title="פרופיל" back="/">
+        {p.loading ? <Loading /> : <CardNotes userId={userId!} />}
+        {!p.loading && p.error && <Loading error={p.error} />}
+      </Shell>
+    );
+  }
   const d = p.data;
   return (
     <Shell title={d.full_name} back="/">
