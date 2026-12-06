@@ -313,3 +313,30 @@ def test_generate_review_refine_apply_publish(world, db, thursday):
     assert world.uid("thu_trainee") in json.dumps(got.json())
     # Publication is not attendance (D-97): nothing is recorded until the manager confirms after the shift.
     assert c.get(f"/api/people/{world.uid('thu_trainee')}").json()["last_confirmed_participation"] is None
+
+
+def test_a_manager_choice_keeps_locks_and_is_refused_on_a_stale_proposal(world, db, thursday):
+    """The manager's own selection (the panel's "בחירה ידנית") is a new version: locked seats stay, a locked person
+    is not part of the choice, and a choice never refreshes a stale proposal."""
+    c = mgr()
+    capacities(c, thursday, "evening", [2, 0])     # 2 places, competition
+    m1, y1 = sid(db, world, THU, "thu_mentor"), sid(db, world, THU, "thu_youth")
+    v1 = generate(c, world, db, FakeModel(lambda req: answer(req, {"evening": {m1: amb(req), y1: amb(req)}})))
+    mentor_seat = placements(v1)[world.uid("thu_mentor")]
+    v2 = revise(c, db, v1, FakeModel(lambda req: answer(req, {"evening": {y1: amb(req)}})),
+                locks=[{"user_id": world.uid("thu_mentor"), "shift": "evening", "slot_key": mentor_seat["slot_key"]}])
+    url = f"/api/manage/proposals/{v2['id']}/choices"
+    r = c.post(url, {"shift": "evening", "user_ids": [world.uid("thu_mentor")]})
+    assert r.status_code == 400 and r.json()["code"] == "locked_seat"
+    r = c.post(url, {"shift": "evening", "user_ids": [world.uid("thu_trainee")]})   # a trainee instead of the youth
+    assert r.status_code == 200, r.text
+    v3 = get(c, r.json()["id"])
+    assert v3["revision"] == 3 and get(c, v2["id"])["status"] == "superseded"
+    got = placements(v3)
+    assert got[world.uid("thu_mentor")]["source"] == "locked"
+    assert got[world.uid("thu_trainee")]["source"] == "boarding" and world.uid("thu_youth") not in got
+    assert ("boarding_add", world.uid("thu_trainee")) in {(x["op"], x["user_id"]) for x in v3["proposal"]["changes"]}
+    # The data changes: the next choice is refused as stale, not silently refreshed.
+    capacities(c, thursday, "evening", [3, 0])
+    r = c.post(f"/api/manage/proposals/{v3['id']}/choices", {"shift": "evening", "user_ids": [world.uid("thu_youth")]})
+    assert r.status_code == 409 and r.json()["code"] == "proposal_stale"

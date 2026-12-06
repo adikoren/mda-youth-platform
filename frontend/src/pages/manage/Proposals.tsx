@@ -69,6 +69,41 @@ function Why({ e, labels }: { e: Explanation; labels: Record<string, string> }) 
   );
 }
 
+// The manager's own selection for one shift (POST /proposals/{id}/choices): a new version, every hard rule checked by the
+// server. Locked seats and locked boarding entries stay and are not part of the choice; evening trainees go to the
+// boarding order and take places by D-88. A stale proposal is refused by the server (build a new one instead).
+function ManualChoice({ s, lockedIds, name, busy, onSave }: {
+  s: ShiftOut; lockedIds: Set<string>; name: (u: string) => string; busy: boolean;
+  onSave: (userIds: string[]) => void;
+}) {
+  const current = s.placements.filter((x) => !lockedIds.has(x.user_id)).map((x) => x.user_id);
+  const [picked, setPicked] = useState<string[]>(current);
+  const free = s.crews.filter((c) => c.status === "active").reduce((n, c) => n + Math.max(0, c.capacity - c.before.length), 0)
+    - s.placements.filter((x) => lockedIds.has(x.user_id) && x.source === "locked").length;
+  const options = s.eligible.filter((u) => !lockedIds.has(u));
+  const changed = JSON.stringify([...picked].sort()) !== JSON.stringify([...current].sort());
+  if (options.length === 0) return null;
+  return (
+    <details>
+      <summary>בחירה ידנית ({SHIFT[s.kind]})</summary>
+      <span className="muted">
+        בחירה מתוך המועמדים למקומות הפנויים ({free}). נשמרת כגרסה חדשה של ההצעה; שיבוצים נעולים נשארים.
+        חניכים בערב נכנסים לסדר העלייה ומקבלים מקום לפי הסדר.
+      </span>
+      {options.map((u) => (
+        <label key={u} className="person">
+          <input type="checkbox" checked={picked.includes(u)}
+                 onChange={(e) => setPicked(e.target.checked ? [...picked, u] : picked.filter((x) => x !== u))} />
+          <span>{name(u)}</span>
+        </label>
+      ))}
+      <button className="btn small" disabled={busy || !changed} onClick={() => onSave(picked)}>
+        שמירת הבחירה כגרסה חדשה ({picked.length})
+      </button>
+    </details>
+  );
+}
+
 export function ProposalsPanel({ dayId, onApplied }: { dayId: string; onApplied: () => Promise<void> | void }) {
   const [items, setItems] = useState<Proposal[]>([]);
   const [current, setCurrent] = useState<Proposal | null>(null);
@@ -186,7 +221,9 @@ export function ProposalsPanel({ dayId, onApplied }: { dayId: string; onApplied:
               {p.shifts.some((s) => s.unfilled_message && s.unfilled.length > 0 && s.eligible.length > 0 &&
                 (p.explanations ?? []).some((e) => e.shift === s.kind && e.codes.includes("vacancy_agent_unavailable")))
                 ? "מקומות שהיו עליהם כמה מועמדים נשארו פנויים לבחירתך."
-                : "המקומות מולאו בלי הסוכן; הנחיות ההתאמה מהכרטיס לא הופעלו."}
+                : (p.explanations ?? []).some((e) => e.codes.includes("manager_choice"))
+                  ? "המקומות מולאו לפי הבחירה שלך; הנחיות ההתאמה מהכרטיס לא הופעלו על ידי הסוכן."
+                  : "המקומות מולאו בלי הסוכן; הנחיות ההתאמה מהכרטיס לא הופעלו."}
             </div>
           )}
           {p?.agent.notes_for_manager?.map((n, i) => <span key={i} className="muted">הערת הסוכן: {n}</span>)}
@@ -264,6 +301,13 @@ export function ProposalsPanel({ dayId, onApplied }: { dayId: string; onApplied:
                   </details>
                 );
               })()}
+              {editable && !current.stale && p.kind === "fill" && (
+                <ManualChoice key={`${current.id}-${s.kind}`} s={s} name={name} busy={busy}
+                  lockedIds={new Set([...s.placements.filter((x) => x.source === "locked").map((x) => x.user_id),
+                    ...(current.locks ?? []).filter((l) => l.boarding && l.shift === s.kind).map((l) => l.user_id)])}
+                  onSave={(userIds) => run(() => api.post(`/api/manage/proposals/${current.id}/choices`,
+                    { shift: s.kind, user_ids: userIds }), "נשמרה גרסה חדשה עם הבחירה שלך")} />
+              )}
               {s.excluded.length > 0 && (
                 <details>
                   <summary>לא יכולים להשתבץ ({s.excluded.length})</summary>

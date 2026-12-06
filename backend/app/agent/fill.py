@@ -700,8 +700,10 @@ def open_choices(payload: dict) -> list[str]:
     return [s["kind"] for s in payload.get("shifts", []) if s.get("unfilled_reason") == "agent_unavailable"]
 
 
-def choose(db: Session, payload: dict, day: ActivityDay, kind: str, user_ids: list[uuid.UUID]) -> dict:
-    """The manager's own selection for one shift's free places, replacing the proposal's placements in that shift.
+def choose(db: Session, payload: dict, day: ActivityDay, kind: str, user_ids: list[uuid.UUID],
+           locks: list[dict] | None = None) -> dict:
+    """The manager's own selection for one shift's free places, replacing the proposal's other placements in that
+    shift. Locked seats and locked boarding entries of the version stay as they are and are not part of the choice.
     Returns a new payload (the caller stores it as a new version). Code places them mechanically; evening trainees go
     to the boarding order and take places by D-88. Every hard rule is checked."""
     from app.core.errors import conflict
@@ -711,12 +713,19 @@ def choose(db: Session, payload: dict, day: ActivityDay, kind: str, user_ids: li
     picked = [str(u) for u in user_ids]
     if len(set(picked)) != len(picked):
         raise bad_request("duplicate_choice", "אותו אדם נבחר פעמיים")
+    locked = [p for p in shift_out["placements"] if p["source"] == "locked"]
+    locked_boarding = [l["user_id"] for l in (locks or []) if l.get("boarding") and l.get("shift") == kind]
+    fixed = {p["user_id"] for p in locked} | set(locked_boarding)
+    if any(u in fixed for u in picked):
+        raise bad_request("locked_seat", "משובץ/ת נעול/ה כבר נשאר/ת בהצעה ואינו/ה חלק מהבחירה")
     if any(u not in shift_out["eligible"] for u in picked):
         raise bad_request("not_a_candidate", "ניתן לבחור רק מתוך רשימת המועמדים")
     state = load_state(db, day)
     shift = state.shifts[kind]
-    free = free_places(state, shift, [])
-    trainees = [uuid.UUID(u) for u in picked if kind == "evening" and level_of(state, uuid.UUID(u)) == "trainee"]
+    pinned = [(uuid.UUID(p["user_id"]), uuid.UUID(p["slot_key"])) for p in locked]
+    free = free_places(state, shift, pinned)
+    trainees = [uuid.UUID(u) for u in locked_boarding] + \
+        [uuid.UUID(u) for u in picked if kind == "evening" and level_of(state, uuid.UUID(u)) == "trainee"]
     others = [uuid.UUID(u) for u in picked if uuid.UUID(u) not in trainees]
     places = sum(free.values())
     if len(picked) > places:
@@ -731,21 +740,26 @@ def choose(db: Session, payload: dict, day: ActivityDay, kind: str, user_ids: li
                 raise conflict("double_shift_needs_approval", PAIR_TEXT[pair], {"pair": pair, "user_id": u})
     new = json_copy(payload)
     s = next(x for x in new["shifts"] if x["kind"] == kind)
-    placements = [{**p, "source": "manager"} for p in mechanical(state, shift, others, free, {})]
+    extra: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for u, k in pinned:
+        extra.setdefault(k, []).append(u)
+    placements = locked + [{**p, "source": "manager"} for p in mechanical(state, shift, others, free, extra)]
     additions = [b for b in new.get("boarding_additions", []) if kind != "evening"]
     if kind == "evening":
         existing_waiting = [u for u, k, _ in state.boarding if k == "evening" and str(u) in s["eligible"]]
-        order = existing_waiting + trainees
+        order = list(dict.fromkeys(existing_waiting + trainees))
         landed = land(state, shift, order, free)
         placements += [{"slot_key": str(landed[u]), "user_id": str(u), "source": "boarding"} for u in order if u in landed]
-        additions = [{"user_id": str(u), "shift": "evening"} for u in trainees]
+        on_order = {u for u, _, _ in state.boarding}
+        additions = [{"user_id": str(u), "shift": "evening"} for u in dict.fromkeys(trainees) if u not in on_order]
     s["placements"] = placements
     s["unfilled"] = [{"slot_key": str(k2), "places": n} for k2, n in free.items() if n > 0]
     s["unfilled_reason"] = "level_or_rule" if s["unfilled"] else None
     s["unfilled_message"] = UNFILLED_TEXT["level_or_rule"] if s["unfilled"] else None
     new["boarding_additions"] = additions
-    new["explanations"] = [e for e in new["explanations"] if e["shift"] != kind] + \
-        [rule(p["user_id"], kind, "assigned", ["manager_choice"], slot_key=p["slot_key"]) for p in placements]
+    new["explanations"] = [e for e in new["explanations"] if e["shift"] != kind or e["subject"] in fixed] + \
+        [rule(p["user_id"], kind, "assigned", ["manager_choice"], slot_key=p["slot_key"]) for p in placements
+         if p["user_id"] not in fixed]
     rebuild_changes(new)
     return new
 

@@ -72,9 +72,28 @@
   single column, nothing clipped); a dark OS preference (the app has no dark theme: pages and form controls stay in the light
   theme, legible, no half-dark controls).
 
+- Manager workflow, end to end in the browser on 2026-12-06 (isolated stack, phone width, signed in through the login
+  form, agent off), all through the UI:
+  1. Generate with circumstances. With the agent off, the contested places stay open, with a rule explanation per person
+     ("הסוכן לא בחר; המקום נשאר לבחירת המנהל/ת").
+  2. New "בחירה ידנית" for the shift, saved as version 2 ("+" seats, reason "בחירת המנהל/ת", diff from version 1).
+  3. Lock one seat and give feedback, then "בקשת גרסה מתוקנת" gives version 3: the lock is held, the feedback is shown on
+     that version only, the diff lists what dropped out, and the open places return to the manager.
+  4. Manual choice again: the locked person is not offered. Version 4's diff shows only the additions.
+  5. Apply ("הוחל על הטיוטה. הפרסום נפרד"), then the board's separate "פרסום הסידור"; both confirm first.
+- Manager choice API hardened (found while adding the UI): it keeps the version's locked seats and locked boarding entries,
+  refuses to "choose" a locked person (`locked_seat`), and refuses a stale proposal (`proposal_stale`, the same check as
+  apply) instead of silently taking a fresh fingerprint. Test: `test_a_manager_choice_keeps_locks_and_is_refused_on_a_stale_proposal`.
+
 ### Implemented but not verified
-- **UNVERIFIED: any real Claude call.** No `ANTHROPIC_API_KEY` is configured on this machine; the live test has never run. `tests/test_agent_live.py` runs a synthetic check
-  when `ANTHROPIC_API_KEY` and `MDA_AGENT_LIVE=1` are set. The prompt (`select_v3`, D-97) has only been exercised by a scripted fake.
+- **UNVERIFIED: any real Claude call.** No `ANTHROPIC_API_KEY` on this machine (2026-12-06). Ready to run:
+  `tests/test_agent_live.py`. It checks that the configured model id is valid (`models.retrieve`), then runs the scenarios
+  through the real pipeline on the synthetic test world: competing candidates; revision with feedback and a lock; guidance
+  affecting mentor–trainee pairing; coordinated Saturday shifts; and an unknown model id, which must leave a usable partial
+  proposal. The report (`MDA_AGENT_LIVE_REPORT`) gives per scenario the model the API reported, calls, attempts, latency,
+  tokens, API success versus a useful, fully checked proposal, and quality notes (paired, followed feedback, lock held).
+  The harness was dry-run with a scripted model (all scenarios pass); the real model has not been called. Each call
+  records model, stop reason, latency and token usage (`ClaudeLLM.calls`; no prompt or answer text).
 - A dark theme does not exist in the app (pre-existing); adding one is separate design work.
 - A manager-choice control in the proposal panel (the API exists; not in the UI).
 - The purge on a real-sized database (tested on synthetic data only), and the attendance screen's "removed/added since

@@ -34,9 +34,14 @@ class ClaudeLLM:
         self.client = anthropic.Anthropic()  # ANTHROPIC_API_KEY or an `ant auth login` profile
         self.model = model
         self.effort = effort
+        # One entry per call: what the API reported (model, stop reason, token usage) and the wall time. Never the
+        # prompt or the answer, so it is safe to log.
+        self.calls: list[dict] = []
 
     def json(self, system: str, user: str, schema: dict) -> dict:
+        import time
         a = self._anthropic
+        started = time.monotonic()
         try:
             response = self.client.beta.messages.create(
                 model=self.model,
@@ -49,11 +54,21 @@ class ClaudeLLM:
                 fallbacks="default",
             )
         except a.RateLimitError as e:
+            self.calls.append({"ok": False, "error": "rate_limited", "ms": round((time.monotonic() - started) * 1000)})
             raise AgentError("rate_limited", str(e.message)) from e
         except a.APIStatusError as e:
+            self.calls.append({"ok": False, "error": f"api_error {e.status_code}",
+                               "ms": round((time.monotonic() - started) * 1000)})
             raise AgentError("api_error", f"{e.status_code}") from e
         except a.APIConnectionError as e:
+            self.calls.append({"ok": False, "error": "api_unreachable", "ms": round((time.monotonic() - started) * 1000)})
             raise AgentError("api_unreachable") from e
+        usage = getattr(response, "usage", None)
+        self.calls.append({
+            "ok": True, "model": getattr(response, "model", None), "stop_reason": response.stop_reason,
+            "ms": round((time.monotonic() - started) * 1000),
+            "input_tokens": getattr(usage, "input_tokens", None), "output_tokens": getattr(usage, "output_tokens", None),
+            "cache_read_input_tokens": getattr(usage, "cache_read_input_tokens", None)})
         if response.stop_reason == "refusal":
             category = response.stop_details.category if response.stop_details else None
             raise AgentError("refused", str(category or ""))

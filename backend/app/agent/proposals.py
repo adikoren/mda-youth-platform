@@ -91,7 +91,11 @@ def choose_version(db: Session, actor: Actor, proposal_id: uuid.UUID, kind: str,
     db.refresh(parent, with_for_update=True)
     if parent.kind != "fill" or parent.status != "ready":
         raise conflict("proposal_not_ready", "אפשר לבחור רק בהצעה מוכנה שעוד לא הוחלה")
-    payload = choose(db, parent.payload, day, kind, user_ids)
+    from app.agent.apply import stale_conflict, staleness
+    parts = staleness(db, parent)
+    if parts:  # a choice never refreshes a stale proposal: the manager builds a new one
+        raise stale_conflict(parts)
+    payload = choose(db, parent.payload, day, kind, user_ids, parent.locks or [])
     child = ScheduleProposal(
         activity_day_id=day.id, kind="fill", status="ready", created_by_id=actor.user_id, created_at=now,
         finished_at=now, base_published_version_id=parent.base_published_version_id,
