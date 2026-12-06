@@ -65,11 +65,18 @@
   purge of the UI database: the home-day manager opens cards (confirmed date kept) and the trainee list; after a home-day
   change the former manager gets "הפרופיל לא נמצא" and the trainee leaves their list. Tests: `tests/test_card_access.py`.
 
+- Browser, 2026-12-05 after the develop merge: proposal-version comparison ("שינויים מהגרסה הקודמת" with each added seat
+  and the reason "בחירת המנהל/ת"; the second version was created through the choices API because the panel has no
+  manager-choice control and, with the agent off, a revision rebuilds identically); revoking a Saturday share from the card
+  (status "בוטל"; the Saturday manager then gets "not found" and no excerpt); desktop width (1280 px: the app's centered
+  single column, nothing clipped); a dark OS preference (the app has no dark theme: pages and form controls stay in the light
+  theme, legible, no half-dark controls).
+
 ### Implemented but not verified
 - **UNVERIFIED: any real Claude call.** No `ANTHROPIC_API_KEY` is configured on this machine; the live test has never run. `tests/test_agent_live.py` runs a synthetic check
   when `ANTHROPIC_API_KEY` and `MDA_AGENT_LIVE=1` are set. The prompt (`select_v3`, D-97) has only been exercised by a scripted fake.
-- In the browser: version comparison in the UI and share revocation from the UI (covered by API tests, not clicked).
-- Desktop width and dark mode of the new screens (attendance included).
+- A dark theme does not exist in the app (pre-existing); adding one is separate design work.
+- A manager-choice control in the proposal panel (the API exists; not in the UI).
 - The purge on a real-sized database (tested on synthetic data only), and the attendance screen's "removed/added since
   confirmation" labels in the browser (covered by API tests).
 
@@ -77,7 +84,7 @@
 1. Real-model evaluation on synthetic dates once a key is available; prompt tuning from the results.
 2. A date-level screen listing all exception approvals (approval from the proposal view exists).
 3. Step 7: compare the agent's proposal with what the manager published (feedback and match %).
-4. Before any merge: resolve the migration ids against `develop` (see "Migrations" below).
+4. ~~Resolve the migration ids against `develop`~~ — done 2026-12-05 (0005–0010; see "Migrations"). Remember Me must take the next free id when it integrates.
 5. Optional: a reminder notification to the date's manager a few days before unconfirmed attendance is purged (today the hub
    card and list show it; nothing is sent).
 6. Delete the retired full-LLM modules (`graph.py`, `pipeline.py`, `validate.py`, prompts `order_v1`, `crews_v1/v2`,
@@ -115,27 +122,33 @@ active guidance (with refs); Saturday either-shift people and approvals; the cir
 version's seats. Never names, user ids, emails, phones, sensitive notes or their shares, or mentor feedback. Short ids are not
 anonymization: free text written by managers can still identify people.
 
-## Migrations (verified 2026-12-05)
+## Migrations (integrated with develop 2026-12-05)
 
-- **Production (read-only inspection over SSH, 2026-12-05):** the API runs from `/opt/mda` (not a git checkout); its
-  migration files are 0001–0004 and byte-identical (SHA-256) to `origin/develop`'s; `alembic_version` is **0004**
-  (`0004_sso_draft_lifecycle`); `sso_signups` exists with develop's indexes and `users.password_hash` is nullable; none of this
-  branch's tables exist (`volunteer_participation`, `schedule_proposals`, `shift_pair_exceptions`, `card_notes`,
-  `card_note_shares`, `shift_attendance`). So no migration of this branch was ever applied in production. Queries ran in a
-  read-only session (`default_transaction_read_only=on`); nothing was changed.
-- **`origin/develop` and `origin/main`:** `0001 → 0002 → 0003_sso_registration → 0004_sso_draft_lifecycle`. Remember Me's
-  `0005_remember_me` was removed from the release and lives only on `feature/remember-me`.
-- **This branch:** `0001 → 0002` (identical to develop's) `→ 0003_volunteer_participation → 0004_schedule_proposals →
-  0005_shift_exceptions_and_fill_proposals → 0006_card_notes → 0007_proposal_versions_and_repairs → 0008_confirmed_attendance`.
-  Ids 0003 and 0004 collide with develop's; this branch's migrations exist only in disposable local test databases
-  (`mda_agent_test`, `mda_agent2_test`, `mda_agent_ui`).
-- **Proposed path (not done; needs approval):** merge `origin/develop` into this branch, then give this branch's six migrations
-  new ids after develop's head: `0005` (participation) … `0010` (confirmed attendance), the first with `down_revision = "0004"`.
-  Optional simplification, safe because nothing was applied anywhere persistent: fold 0003 (create the per-date
-  participation table and backfill) and 0008's drop of it into one migration that creates only the final tables. Then run
-  `alembic upgrade head` on a copy of develop's schema at 0004 (and downgrade to 0004), the full suite, and re-check the
-  head immediately before merging in case `develop` gained a migration (for example Remember Me) in the meantime.
-- Re-run the inspection before any release with:
+- **Chain on this branch after merging `origin/develop` (266e8fb):**
+  `0001_initial_schema → 0002_password_reset_and_google → 0003_sso_registration → 0004_sso_draft_lifecycle` (develop's,
+  unchanged) `→ 0005_volunteer_participation → 0006_schedule_proposals → 0007_shift_exceptions_and_fill_proposals →
+  0008_card_notes → 0009_proposal_versions_and_repairs → 0010_confirmed_attendance`. One head (0010). The six agent migrations
+  were renumbered from 0003–0008 and kept separate.
+- **Production (read-only inspection 2026-12-05):** develop's 0001–0004, byte-identical files, `alembic_version` = 0004, none of
+  this branch's tables. A release of this branch runs 0005–0010 on top.
+- **Verified on isolated databases (synthetic data):** fresh install to 0010 (`alembic check`: no drift); a database built and
+  seeded at 0004 with develop's own code (240 synthetic volunteers, 32 dates, 3,190 registrations, 75 rides, 20 mentoring
+  summaries, a published schedule with boarding entries, an SSO draft, a session) upgraded to 0010 with all 37 existing tables
+  unchanged (row count and content hash per table, over the columns that existed at 0004) and no attendance inferred; downgrade
+  to 0004 gives the same tables, columns, data and schema (indexes, constraints, triggers) as a pristine develop 0004;
+  re-upgrade keeps the data; the fresh and upgraded schemas are identical.
+- **Tests adapted for the longer chain:** `tests/test_sso_drafts.py` downgrades inside tests; it now ends the test session's
+  transaction first (otherwise the 0010 downgrade waited forever on its read lock) and rolls a refused downgrade back
+  completely. `tests/test_previous_release_compat.py` passes with `MDA_PREVIOUS_BACKEND` pointing at develop's backend: the
+  released code runs against the 0010 schema.
+- **Migration id register (to avoid collisions between branches):** 0001–0004 develop; **0005–0010 this branch**. The next free
+  id is **0011**. `feature/remember-me` still has `0005_remember_me` (revises 0004); it was removed from the release and is not on
+  develop. Whichever of the two lands on develop second renumbers: if this branch lands first, Remember Me becomes `0011`
+  revising `0010`; if Remember Me lands first, this branch's six move up by one (`0006`–`0011`). Re-check develop's head
+  immediately before either merge.
+- Local databases still at old ids of other lines (`mda_test`, `mda_e2e` at Remember Me's 0005, `mda_compat_test` at 0004) are
+  not touched; `mda_agent2_test` was at this branch's old "0008" and must be recreated, never stamped.
+- Re-check production before a release:
   `ssh root@188.166.161.195 'ls /opt/mda/migrations/versions; sudo -u postgres env PGOPTIONS="-c default_transaction_read_only=on" psql -X -d mda -Atc "select version_num from alembic_version"'`
 
 ## Personal data locations for the planned account erasure (new or changed on this branch)
