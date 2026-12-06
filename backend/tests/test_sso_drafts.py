@@ -7,6 +7,7 @@ from datetime import timedelta
 
 import pytest
 from alembic import command
+from alembic.script import ScriptDirectory
 from alembic.config import Config
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
@@ -179,12 +180,17 @@ def test_the_downgrade_refuses_while_google_only_accounts_exist(world, clock, go
     assert c.post("/api/auth/sso/signup", {"requested_weekday": 2, "phone": PHONE}).status_code == 201
     cfg = Config(os.path.join(BACKEND_DIR, "alembic.ini"))
     cfg.set_main_option("script_location", os.path.join(BACKEND_DIR, "migrations"))
-    with engine.begin() as conn:
-        cfg.attributes["connection"] = conn
-        with pytest.raises(RuntimeError, match="Downgrade refused"):
+    # End the test session's open transaction first: downgrading to 0002 also runs the later migrations' downgrades
+    # (0010 alters activity_days), which would otherwise wait forever on that session's read lock.
+    db.commit()
+    # The refusal must roll back the whole attempt, including the later migrations' downgrades that ran before it.
+    with pytest.raises(RuntimeError, match="Downgrade refused"):
+        with engine.begin() as conn:
+            cfg.attributes["connection"] = conn
             command.downgrade(cfg, "0002")
-    # Nothing changed: the table, the Google-only account and its identity are all still there.
+    # Nothing changed: the table, the Google-only account and its identity are all still there, at the same head.
     with engine.connect() as conn:
+        assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar() == ScriptDirectory.from_config(cfg).get_current_head()
         assert conn.execute(text("SELECT to_regclass('public.sso_signups') IS NOT NULL")).scalar()
         assert conn.execute(text("SELECT count(*) FROM users WHERE password_hash IS NULL")).scalar() >= 1
         assert conn.execute(text("SELECT count(*) FROM external_identities WHERE subject = '911'")).scalar() == 1
@@ -197,6 +203,7 @@ def test_corrective_0004_upgrades_a_database_that_applied_the_merged_0003(world,
     drafts are removed, duplicates keep only the newest draft, and the new constraint is then enforced."""
     cfg = Config(os.path.join(BACKEND_DIR, "alembic.ini"))
     cfg.set_main_option("script_location", os.path.join(BACKEND_DIR, "migrations"))
+    db.commit()  # see above: the later migrations' downgrades need locks the test session would otherwise hold
     with engine.begin() as conn:
         cfg.attributes["connection"] = conn
         command.downgrade(cfg, "0003")
