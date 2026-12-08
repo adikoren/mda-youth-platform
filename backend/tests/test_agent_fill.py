@@ -99,7 +99,8 @@ def test_scope_follows_the_day_and_saturday_managers(world, db, thursday):
 def test_everyone_fits_so_everyone_is_placed_and_free_places_are_marked(world, db, thursday):
     p = generate(thu_mgr(), world, THU, db)
     ev = evening_of(p)
-    assert ev["vacancies"] == 6 and p["proposal"]["agent"]["status"] == "not_needed"
+    # D-103: the schedule node always runs; with the agent switched off the code engine fills and says so.
+    assert ev["vacancies"] == 6 and p["proposal"]["agent"]["code"] == "agent_off"
     assert placed(p) == {world.uid(k) for k in ("thu_mentor", "thu_youth", "thu_trainee", "thu_trainee2")}
     # Evening trainees go on the boarding order (visible in the diff) and take places by D-88, never hidden.
     added = [c["user_id"] for c in p["proposal"]["changes"] if c["op"] == "boarding_add"]

@@ -61,6 +61,7 @@ RULE_CODES = {
     "vacancy_agent_unavailable": "הסוכן לא בחר; המקום נשאר לבחירת המנהל/ת",
     "mechanical_placement": "מיקום באמבולנס לפי סדר האמבולנסים (D-70), לא החלטה על אנשים",
     "manager_choice": "בחירת המנהל/ת",
+    "rejected_by_manager": "נדחה/תה על ידי המנהל/ת בסבב הקודם",
 }
 
 FACT_LABELS = {

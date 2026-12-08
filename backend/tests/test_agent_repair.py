@@ -15,6 +15,7 @@ from app.notifications.models import OutboxMessage
 from tests.conftest import Client, at
 from tests.helpers import assign, board, publish, register, shift
 from tests.test_agent_selection import FakeModel, answer, amb, reason, sid
+from tests.test_agent_workflow import FakeModel as FlowModel, answer as flow_answer, order_answer
 
 NEXT = at("2026-10-19", "21:00")   # Monday
 THU = "2026-10-22"
@@ -95,32 +96,8 @@ def thursday(world, clock):
 
 # ---------------- versions: feedback, locks, diff ----------------
 
-def test_a_revision_keeps_versions_locks_and_one_run_feedback(world, db, thursday):
-    c = mgr()
-    capacities(c, thursday, "evening", [2, 0])     # 2 places, 4 candidates: competition
-    m1, y1 = sid(db, world, THU, "thu_mentor"), sid(db, world, THU, "thu_youth")
-    t1 = sid(db, world, THU, "thu_trainee")
-    v1 = generate(c, world, db, FakeModel(lambda req: answer(req, {"evening": {m1: amb(req), y1: amb(req)}})))
-    mentor_seat = placements(v1)[world.uid("thu_mentor")]
-    feedback = "Prefer a trainee instead of the youth volunteer this time"
-    fake = FakeModel(lambda req: answer(req, {"evening": {}}, boarding=[t1]))
-    v2 = revise(c, db, v1, fake, feedback=feedback,
-                locks=[{"user_id": world.uid("thu_mentor"), "shift": "evening", "slot_key": mentor_seat["slot_key"]}])
-    assert v2["revision"] == 2 and v2["parent_id"] == v1["id"] and v2["feedback"] == feedback
-    assert get(c, v1["id"])["status"] == "superseded"
-    req = fake.requests[0]
-    assert feedback in fake.raw[0] and req["previous_version"]["seats"]["evening"][m1]
-    assert sid(db, world, THU, "thu_mentor") in req["shifts"][0]["ambulances"][0]["seated"]  # the lock is fixed
-    assert m1 not in req["shifts"][0]["candidates"]
-    assert placements(v2)[world.uid("thu_mentor")]["source"] == "locked"
-    assert world.uid("thu_trainee") in placements(v2) and world.uid("thu_youth") not in placements(v2)
-    diff = c.get(f"/api/manage/proposals/{v2['id']}/diff").json()
-    assert {(x["op"], x["user_id"]) for x in diff["removed"]} >= {("add", world.uid("thu_youth"))}
-    assert {(x["op"], x["user_id"]) for x in diff["added"]} >= {("add", world.uid("thu_trainee")),
-                                                                ("boarding_add", world.uid("thu_trainee"))}
-    assert db.scalar(select(func.count()).select_from(CardNote)) == 0   # feedback never becomes card guidance
-    assert c.post(f"/api/manage/proposals/{v1['id']}/apply").json()["code"] == "proposal_superseded"
-    assert c.post(f"/api/manage/proposals/{v2['id']}/apply").json()["seats_added"] == 2
+# Revisions of a Generate proposal are the manager's review loop since D-103 (rejection with marks):
+# tests/test_agent_workflow.py. Repair keeps its own revise path below.
 
 
 def test_a_lock_that_no_longer_holds_is_a_conflict_not_dropped_silently(world, db, thursday):
@@ -144,7 +121,7 @@ def test_only_seats_of_the_current_version_can_be_locked(world, db, thursday):
     v1 = generate(c, world, db)
     r = c.post(f"/api/manage/proposals/{v1['id']}/revise",
                {"locks": [{"user_id": world.uid("mon_vol"), "shift": "evening", "slot_key": str(uuid.uuid4())}]})
-    assert r.status_code == 400 and r.json()["code"] == "bad_lock"
+    assert r.status_code == 400 and r.json()["code"] == "bad_mark"   # in the review loop a lock is a "keep" mark
 
 
 def test_a_stale_version_is_refused_and_nothing_is_written(world, db, thursday):
@@ -293,17 +270,26 @@ def test_generate_review_refine_apply_publish(world, db, thursday):
     c = mgr()
     capacities(c, thursday, "evening", [2, 1])        # 3 places, 4 candidates
     m1, y1, t1, t2 = (sid(db, world, THU, k) for k in ("thu_mentor", "thu_youth", "thu_trainee", "thu_trainee2"))
-    first = lambda req: answer(req, {"evening": {m1: amb(req), y1: amb(req)}}, boarding=[t2])
-    v1 = generate(c, world, db, FakeModel(first), circumstances="One ambulance leaves at 22:00")
+    first = FlowModel(lambda req: flow_answer(req, {"evening": {m1: amb(req), y1: amb(req), t2: amb(req, i=1)}}),
+                      order=lambda req: order_answer(req, [t2, t1]))
+    v1 = generate(c, world, db, first, circumstances="One ambulance leaves at 22:00")
     assert v1["status"] == "ready" and v1["circumstances"] == "One ambulance leaves at 22:00"
     assert all(e["source"] in ("agent", "rule") for e in v1["proposal"]["explanations"])
     seat = placements(v1)[world.uid("thu_mentor")]
-    second = lambda req: answer(req, {"evening": {y1: amb(req, i=1)}}, boarding=[t1])
-    v2 = revise(c, db, v1, FakeModel(second), feedback="Take thu_trainee, not thu_trainee2",
-                locks=[{"user_id": world.uid("thu_mentor"), "shift": "evening", "slot_key": seat["slot_key"]}])
+    second = FlowModel(lambda req: flow_answer(req, {"evening": {y1: amb(req, i=1), t1: amb(req)}}),
+                       order=lambda req: order_answer(req, [t1]))
+    marks = [{"user_id": world.uid("thu_trainee2"), "shift": "evening", "boarding": True, "mark": "reject"}]
+    r = c.post(f"/api/manage/proposals/{v1['id']}/review",
+               {"decision": "reject", "comment": "Take thu_trainee, not thu_trainee2",
+                "marks": [{"user_id": world.uid("thu_mentor"), "shift": "evening", "slot_key": seat["slot_key"],
+                           "mark": "keep"}] + marks})
+    assert r.status_code == 200, r.text
+    run(db, second)
+    v2 = get(c, r.json()["id"])
     assert set(placements(v2)) == {world.uid("thu_mentor"), world.uid("thu_youth"), world.uid("thu_trainee")}
     assert outbox(db) == 0
-    assert c.post(f"/api/manage/proposals/{v2['id']}/apply").json()["seats_added"] == 3
+    assert c.post(f"/api/manage/proposals/{v2['id']}/review", {"decision": "approve"}).status_code == 200
+    assert get(c, v2["id"])["status"] == "applied"
     assert outbox(db) == 0                            # apply never notifies
     assert Client("thu.youth@x.test").get(f"/api/schedule/{world.day(THU)}").status_code == 404  # not published
     assert publish(c, world.day(THU)).status_code == 200
@@ -321,9 +307,12 @@ def test_a_manager_choice_keeps_locks_and_is_refused_on_a_stale_proposal(world, 
     c = mgr()
     capacities(c, thursday, "evening", [2, 0])     # 2 places, competition
     m1, y1 = sid(db, world, THU, "thu_mentor"), sid(db, world, THU, "thu_youth")
-    v1 = generate(c, world, db, FakeModel(lambda req: answer(req, {"evening": {m1: amb(req), y1: amb(req)}})))
+    t1, t2 = sid(db, world, THU, "thu_trainee"), sid(db, world, THU, "thu_trainee2")
+    v1 = generate(c, world, db, FlowModel(lambda req: flow_answer(req, {"evening": {m1: amb(req), y1: amb(req)}}),
+                                          order=lambda req: order_answer(req, [t1, t2])))
     mentor_seat = placements(v1)[world.uid("thu_mentor")]
-    v2 = revise(c, db, v1, FakeModel(lambda req: answer(req, {"evening": {y1: amb(req)}})),
+    v2 = revise(c, db, v1, FlowModel(lambda req: flow_answer(req, {"evening": {y1: amb(req)}}),
+                                     order=lambda req: order_answer(req, [t1, t2])),
                 locks=[{"user_id": world.uid("thu_mentor"), "shift": "evening", "slot_key": mentor_seat["slot_key"]}])
     url = f"/api/manage/proposals/{v2['id']}/choices"
     r = c.post(url, {"shift": "evening", "user_ids": [world.uid("thu_mentor")]})

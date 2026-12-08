@@ -20,6 +20,7 @@ dependencies = [
   "google-auth>=2.41",
   "anthropic>=2.4",
   "langgraph>=1.2",
+  "langgraph-checkpoint-postgres>=3.2,<4",
 ]
 
 [project.optional-dependencies]

@@ -299,9 +299,10 @@ def land(state: DayState, shift: Shift, order: list[uuid.UUID], free: dict[uuid.
     return landed
 
 
-def fill_free_places(db: Session, actor: Actor, day: ActivityDay, state: DayState, kinds: list[str], now: datetime,
-                     llm_factory=None, circumstances: str | None = None, feedback: str | None = None,
-                     locks: list[dict] | None = None, previous: dict | None = None) -> Filled:
+def eligibility_and_locks(state: DayState, kinds: list[str], locks: list[dict] | None):
+    """Step 1 of every fill: who may be placed (pool, active, level, double-shift approvals) and which locks from an
+    earlier version still hold. A lock that no longer holds is a conflict for the manager, never silently dropped.
+    Returns (eligible, excluded, explanations, conflicts, pinned seats per kind, pinned boarding entries)."""
     explanations, conflicts = [], []
     eligible, excluded = {}, {}
     for kind in kinds:
@@ -341,6 +342,21 @@ def fill_free_places(db: Session, actor: Actor, day: ActivityDay, state: DayStat
                               "message": RULE_TEXT_LOCK})
             explanations.append(rule(u, kind, "conflict", ["lock_invalid"], slot_key=lock.get("slot_key")))
 
+    return eligible, excluded, explanations, conflicts, pinned, boarding_pins
+
+
+def fill_free_places(db: Session, actor: Actor, day: ActivityDay, state: DayState, kinds: list[str], now: datetime,
+                     llm_factory=None, circumstances: str | None = None, feedback: str | None = None,
+                     locks: list[dict] | None = None, previous: dict | None = None,
+                     rejected: list[dict] | None = None) -> Filled:
+    eligible, excluded, explanations, conflicts, pinned, boarding_pins = eligibility_and_locks(state, kinds, locks)
+    # D-103: in the review loop's fallback (no model), someone the manager rejected (a seat, or a boarding entry) is
+    # left out of that shift for this round, so the code engine never puts them straight back.
+    for r in rejected or []:
+        kind, u = r.get("shift"), uuid.UUID(r["user_id"])
+        if kind in eligible and u in eligible[kind]:
+            eligible[kind].remove(u)
+            explanations.append(rule(u, kind, "not_assigned", ["rejected_by_manager"], slot_key=r.get("slot_key")))
     free = {k: free_places(state, state.shifts[k], pinned[k]) for k in kinds}
     places = {k: sum(free[k].values()) for k in kinds}
     existing_waiting = [u for u, k, _ in state.boarding

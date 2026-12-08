@@ -254,6 +254,10 @@ def clean(db: Session, path: Path = DEFAULT_MANIFEST) -> dict:
         run("audit_events_days", delete(AuditEvent).where(AuditEvent.object_id.in_([str(x) for x in day_ids])))
         # Rows that point at the dates' shifts go first (D-97).
         run("shift_attendance", delete(ShiftAttendance).where(ShiftAttendance.shift_id.in_(shift_ids)))
+        from app.agent.workflow import delete_threads
+        threads = list(db.scalars(select(ScheduleProposal.thread_id).where(
+            ScheduleProposal.activity_day_id.in_(day_ids), ScheduleProposal.thread_id.is_not(None)).distinct()))
+        removed["review_state_rows"] = removed.get("review_state_rows", 0) + delete_threads(db, threads)
         run("schedule_proposals", delete(ScheduleProposal).where(ScheduleProposal.activity_day_id.in_(day_ids)))
         run("shift_pair_exceptions", delete(ShiftPairException).where(ShiftPairException.activity_day_id.in_(day_ids)))
         run("card_note_shares_days", delete(CardNoteShare).where(CardNoteShare.activity_day_id.in_(day_ids)))

@@ -56,3 +56,7 @@ class ScheduleProposal(Base):
     feedback: Mapped[str | None] = mapped_column(Text)
     locks: Mapped[list | None] = mapped_column(JSONB)
     scope: Mapped[dict | None] = mapped_column(JSONB)
+    # D-103: the LangGraph run (checkpoint thread) this version belongs to, and the manager's review of it
+    # ({"decision": approve|reject, "marks": [...], "comment", "round", "final"}). Purged with the proposal.
+    thread_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    review: Mapped[dict | None] = mapped_column(JSONB)

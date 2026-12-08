@@ -225,10 +225,140 @@ def run_next_queued(db: Session, now: datetime, llm_factory=get_llm) -> uuid.UUI
     if proposal is None:
         db.rollback()
         return None
-    if proposal.kind in ("fill", "repair"):
+    if proposal.kind == "fill":
+        run_workflow(db, proposal, now, llm_factory)
+        return proposal.id
+    if proposal.kind == "repair":
         run_build(db, proposal.id, now, llm_factory)
         return proposal.id
     # Retired kinds (the LLM "full" flow, the never-built "replacement"): fail cleanly, call nothing.
     _fail(proposal, "retired", proposal.kind, now)
     db.commit()
     return proposal.id
+
+
+# ---------------- D-103: "Generate proposal" as a LangGraph workflow with the manager's review ----------------
+
+def _previous(payload: dict | None) -> dict | None:
+    if not payload:
+        return None
+    return {"placements": {s["kind"]: s["placements"] for s in payload["shifts"]},
+            "boarding_additions": payload.get("boarding_additions", [])}
+
+
+def run_workflow(db: Session, proposal: ScheduleProposal, now: datetime, llm_factory=get_llm) -> None:
+    """Worker: round 1 starts the run; a later round resumes it with the manager's rejection and marks. The run
+    pauses again at the manager's review (or ends). Any error fails this version cleanly; nothing stays "running"."""
+    from app.agent import workflow
+    pid = proposal.id
+    try:
+        if proposal.parent_id and proposal.thread_id:
+            parent = db.get(ScheduleProposal, proposal.parent_id)
+            decision = {**(parent.review or {}), "next_proposal_id": str(pid), "previous": _previous(parent.payload)}
+            proposal.status = "running"
+            db.commit()
+            workflow.resume_run(db, proposal.thread_id, decision, now, llm_factory)
+        else:
+            workflow.start_run(db, proposal, now, llm_factory)
+    except AppError as e:
+        db.rollback()
+        _fail(db.get(ScheduleProposal, pid), e.code, getattr(e, "message", ""), now)
+        db.commit()
+        return
+    except Exception as e:  # noqa: BLE001  never leave a version "running"
+        db.rollback()
+        _fail(db.get(ScheduleProposal, pid), "workflow_error", type(e).__name__, now)
+        db.commit()
+        raise
+    db.expire_all()
+    p = db.get(ScheduleProposal, pid)
+    if p.status == "running":
+        _fail(p, "workflow_error", "the run ended without a version", now)
+        db.commit()
+
+
+REVIEW_TEXT = {
+    "not_in_review": "ההצעה הזו אינה חלק מסבב אישור של הסוכן",
+    "not_waiting": "ההצעה אינה ממתינה לאישור (גרסה חדשה יותר או שהסבב הסתיים)",
+    "bad_mark": "סימון לא תקין: אפשר לסמן רק שיבוצים והוספות לסדר העלייה שבהצעה",
+}
+
+
+def _marks_allowed(p: ScheduleProposal) -> set[tuple]:
+    out = set()
+    for s in (p.payload or {}).get("shifts", []):
+        for pl in s["placements"]:
+            out.add((pl["user_id"], s["kind"], pl["slot_key"], False))
+    for b in (p.payload or {}).get("boarding_additions", []):
+        out.add((b["user_id"], "evening", None, True))
+    return out
+
+
+def review_proposal(db: Session, actor: Actor, proposal_id: uuid.UUID, decision: str, marks: list[dict],
+                    comment: str | None, now: datetime, llm_factory=get_llm) -> ScheduleProposal:
+    """The manager's decision on the version a run is waiting on (the graph's manager_review node).
+    approve: the run resumes and applies the version to the draft (revalidated; publishing stays separate).
+    reject:  the marks (keep -> lock, reject -> excluded) and the comment are data for the next round, built by the
+             worker as a new version. After the third rejection the run ends and this version stays for the manager to
+             finish by hand (manual choice or the board)."""
+    from app.agent import workflow
+    from app.agent.apply import get_proposal, stale_conflict, staleness
+    from app.core.errors import bad_request, conflict
+    p = get_proposal(db, actor, proposal_id)
+    if not p.thread_id:
+        raise conflict("not_in_review", REVIEW_TEXT["not_in_review"])
+    waiting = workflow.waiting_for_review(db, p.thread_id)
+    if p.status != "ready" or not waiting or waiting["proposal_id"] != str(p.id):
+        raise conflict("not_waiting", REVIEW_TEXT["not_waiting"])
+    round_ = waiting["round"]
+    base = {"decision": decision, "round": round_, "by": str(actor.user_id), "at": now.isoformat()}
+    if decision == "approve":
+        parts = staleness(db, p)
+        if parts:
+            raise stale_conflict(parts)
+        p.review = base
+        db.commit()
+        out = workflow.resume_run(db, p.thread_id, {"decision": "approve", "by": str(actor.user_id)}, now, llm_factory)
+        db.expire_all()
+        err = out["values"].get("apply_error")
+        if err:
+            p = db.get(ScheduleProposal, proposal_id)
+            p.review = None
+            db.commit()
+            raise conflict(err["code"], err.get("message") or "ההחלה נכשלה")
+        p = db.get(ScheduleProposal, proposal_id)
+        p.review = {**base, "applied": out["values"].get("applied") or {}}
+        record(db, actor_id=actor.user_id, action="proposal_review", object_type="activity_day",
+               object_id=p.activity_day_id, now=now, meta={"proposal": str(p.id), "decision": "approve", "round": round_})
+        db.commit()
+        return p
+
+    allowed = _marks_allowed(p)
+    clean = []
+    for m in marks:
+        key = (m["user_id"], m["shift"], None if m.get("boarding") else m.get("slot_key"), bool(m.get("boarding")))
+        if m.get("mark") not in ("keep", "reject") or key not in allowed:
+            raise bad_request("bad_mark", REVIEW_TEXT["bad_mark"])
+        clean.append({k: m[k] for k in ("user_id", "shift", "mark") } | (
+            {"boarding": True} if m.get("boarding") else {"slot_key": m.get("slot_key")}))
+    review = {**base, "marks": clean, "comment": (comment or "").strip() or None}
+    record(db, actor_id=actor.user_id, action="proposal_review", object_type="activity_day",
+           object_id=p.activity_day_id, now=now, meta={"proposal": str(p.id), "decision": "reject", "round": round_,
+                                                     "marks": len(clean)})
+    if round_ < workflow.MAX_ROUNDS:
+        child = ScheduleProposal(
+            activity_day_id=p.activity_day_id, kind="fill", status="queued", created_by_id=p.created_by_id,
+            created_at=now, base_published_version_id=p.base_published_version_id,
+            draft_id_at_start=p.draft_id_at_start, draft_edit_count_at_start=p.draft_edit_count_at_start,
+            manager_instructions=p.manager_instructions, prompt_versions={}, attempts=0, parent_id=p.id,
+            revision=p.revision + 1, feedback=review["comment"], thread_id=p.thread_id)
+        p.status = "superseded"
+        p.review = review
+        db.add(child)
+        db.commit()
+        return child
+    p.review = {**review, "final": True}
+    db.commit()
+    workflow.resume_run(db, p.thread_id, review, now, llm_factory)
+    db.expire_all()
+    return db.get(ScheduleProposal, proposal_id)

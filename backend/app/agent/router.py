@@ -9,7 +9,9 @@ GET  /proposals/{id}/diff        what changed against the previous version
 POST /proposals/{id}/revise      a new version from feedback (this run only) and locks; the old one is superseded
 POST /proposals/{id}/choices     the manager's own selection for one shift, as a new version
 POST /proposals/{id}/apply       all or nothing, revalidated, never publishes; 409 when anything changed
-POST /proposals/{id}/discard"""
+POST /proposals/{id}/discard
+POST /proposals/{id}/review      D-103: the manager's decision in the agent's review loop (approve, or reject with
+                                 per-person marks and a comment); apply and revise on such a version route here"""
 import uuid
 from datetime import datetime
 
@@ -25,7 +27,7 @@ from app.agent.candidates import get_day_candidates, require_agent_access
 from app.agent.explain import AGENT_CODES, RULE_CODES, redact_for_viewer
 from app.agent.fill import FINGERPRINT_TEXT, open_choices
 from app.agent.models import ScheduleProposal
-from app.agent.proposals import choose_version, revise, start_proposal
+from app.agent.proposals import choose_version, review_proposal, revise, start_proposal
 from app.core.db import get_db
 from app.scheduling.service import get_day
 
@@ -59,6 +61,12 @@ def proposal_out(db: Session, p: ScheduleProposal, actor: Actor | None = None, n
            "revision": p.revision, "parent_id": str(p.parent_id) if p.parent_id else None,
            "circumstances": p.manager_instructions, "feedback": p.feedback, "locks": p.locks or [],
            "errors": (p.validation or {}).get("errors", []) if p.status == "failed" else []}
+    if p.thread_id:
+        from app.agent import workflow
+        waiting = workflow.waiting_for_review(db, p.thread_id) if p.status in ("ready", "queued", "running") else None
+        out["review"] = {"in_loop": True, "waiting": bool(waiting and waiting["proposal_id"] == str(p.id)),
+                         "round": (p.payload or {}).get("review", {}).get("round", p.revision),
+                         "max_rounds": workflow.MAX_ROUNDS, "decision": p.review}
     if p.kind in ("fill", "repair") and p.status == "ready" and p.payload:
         changed = apply_service.staleness(db, p)
         out["stale"] = bool(changed)
@@ -161,9 +169,48 @@ def diff(proposal_id: uuid.UUID, actor: Actor = Depends(get_active_actor), db: S
             **version_diff(parent.payload if parent else None, p.payload)}
 
 
+class MarkIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: uuid.UUID
+    shift: str = Field(pattern="^(morning|evening)$")
+    slot_key: uuid.UUID | None = None
+    boarding: bool = False
+    mark: str = Field(pattern="^(keep|reject)$")
+
+
+class ReviewIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: str = Field(pattern="^(approve|reject)$")
+    marks: list[MarkIn] = Field(default_factory=list, max_length=100)
+    comment: str | None = Field(None, max_length=2000)
+
+
+def _marks(items: list[MarkIn]) -> list[dict]:
+    return [{"user_id": str(m.user_id), "shift": m.shift, "mark": m.mark,
+             **({"boarding": True} if m.boarding else {"slot_key": str(m.slot_key) if m.slot_key else None})}
+            for m in items]
+
+
+def _in_review_loop(db: Session, actor: Actor, proposal_id: uuid.UUID) -> bool:
+    p = apply_service.get_proposal(db, actor, proposal_id)
+    return bool(p.thread_id)
+
+
+@router.post("/proposals/{proposal_id}/review")
+def review_one(proposal_id: uuid.UUID, body: ReviewIn, actor: Actor = Depends(get_active_actor),
+               db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
+    p = review_proposal(db, actor, proposal_id, body.decision, _marks(body.marks), body.comment, now)
+    return proposal_out(db, p, actor, now)
+
+
 @router.post("/proposals/{proposal_id}/revise", status_code=202)
 def revise_one(proposal_id: uuid.UUID, body: ReviseIn, actor: Actor = Depends(get_active_actor),
                db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
+    if _in_review_loop(db, actor, proposal_id):
+        # In the agent's review loop a revision is a rejection: locks become "keep" marks, feedback the comment.
+        marks = [{**lk, "mark": "keep"} for lk in _locks(body.locks)]
+        p = review_proposal(db, actor, proposal_id, "reject", marks, body.feedback, now)
+        return proposal_out(db, p, detail=False)
     return proposal_out(db, revise(db, actor, proposal_id, body.feedback, _locks(body.locks), now), detail=False)
 
 
@@ -177,12 +224,26 @@ class ChoiceIn(BaseModel):
 def choose(proposal_id: uuid.UUID, body: ChoiceIn, actor: Actor = Depends(get_active_actor),
            db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
     p = choose_version(db, actor, proposal_id, body.shift, body.user_ids, now)
+    parent = db.get(ScheduleProposal, p.parent_id) if p.parent_id else None
+    if parent is not None and parent.thread_id:
+        # The manager takes over from the agent's review loop: the run is left, the manager's version is applied
+        # directly.
+        parent.review = {"decision": "taken_over", "by": str(actor.user_id), "at": now.isoformat()}
+        db.commit()
     return proposal_out(db, p, actor, now)
 
 
 @router.post("/proposals/{proposal_id}/apply")
 def apply(proposal_id: uuid.UUID, actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db),
           now: datetime = Depends(now_dep)):
+    p = apply_service.get_proposal(db, actor, proposal_id)
+    if p.thread_id and p.status == "ready":
+        from app.agent import workflow
+        waiting = workflow.waiting_for_review(db, p.thread_id)
+        if waiting and waiting["proposal_id"] == str(p.id):
+            # In the agent's review loop, applying is the manager's approval (the run applies it and ends).
+            done = review_proposal(db, actor, proposal_id, "approve", [], None, now)
+            return {"approved": True, "proposal_id": str(proposal_id), **((done.review or {}).get("applied") or {})}
     return apply_service.apply_proposal(db, actor, proposal_id, now)
 
 

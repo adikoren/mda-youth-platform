@@ -6,7 +6,7 @@ date is folded into the volunteer summary (participation.fold_attendance; idempo
 
 Deleted for the date: schedule versions' slots, assignments, cancellations and boarding entries; availability
 attention; confirmed attendance rows; agent proposals and all their revisions (input snapshots, id maps,
-explanations, circumstances and feedback); registrations and their choices, registration requests, waiting order,
+explanations, circumstances and feedback) and the saved state of their review runs (LangGraph checkpoints, D-103); registrations and their choices, registration requests, waiting order,
 invitations, manager-added participants and the date's double-shift approvals.
 
 Kept: the date and its shifts (with the attendance confirmation stamp), the version headers (marked purged_at, so
@@ -67,7 +67,7 @@ def purge_expired(db: Session, now: datetime) -> dict:
 
     out = {"days": 0, "versions": 0, "assignments": 0, "slots": 0, "cancellations": 0, "boarding": 0,
            "attention": 0, "attendance": 0, "attendance_unconfirmed_shifts": 0, "volunteers_updated": 0,
-           "proposals": 0, "registrations": 0, "registration_requests": 0, "queue": 0, "invitations": 0,
+           "proposals": 0, "review_state_rows": 0, "registrations": 0, "registration_requests": 0, "queue": 0, "invitations": 0,
            "manager_added": 0, "exceptions": 0, "audit_stripped": 0}
     day_ids = expired_day_ids(db, now)
     if day_ids:
@@ -84,7 +84,12 @@ def purge_expired(db: Session, now: datetime) -> dict:
                    ActivityDay.latest_published_version_id.is_not(None)))
         out["attendance"] = db.execute(delete(ShiftAttendance).where(ShiftAttendance.shift_id.in_(shift_ids))).rowcount
 
-        # 2. Agent proposals and every revision of them (one statement, so the parent links go together).
+        # 2. Agent proposals and every revision of them (one statement, so the parent links go together), and the
+        #    saved graph state of their review runs (D-103: the snapshots hold the model request and the comments).
+        from app.agent.workflow import delete_threads
+        threads = [t for t in db.scalars(select(ScheduleProposal.thread_id).where(
+            ScheduleProposal.activity_day_id.in_(day_ids), ScheduleProposal.thread_id.is_not(None)).distinct())]
+        out["review_state_rows"] = delete_threads(db, threads)
         out["proposals"] = db.execute(delete(ScheduleProposal).where(
             ScheduleProposal.activity_day_id.in_(day_ids))).rowcount
 
