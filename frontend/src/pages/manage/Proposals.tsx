@@ -37,6 +37,26 @@ interface Proposal {
   stale?: boolean; changed?: { part: string; message: string }[]; errors: { message: string }[];
   proposal?: Payload | null; reason_labels?: Record<string, string>;
   diff_from_parent?: { added: Change[]; removed: Change[] };
+  // D-103: versions built by the agent's review run (LangGraph, paused for the manager's decision).
+  review?: { in_loop: boolean; waiting: boolean; round: number; max_rounds: number;
+    decision: { decision: string; final?: boolean } | null };
+}
+type Mark = "keep" | "reject";
+const markKey = (shift: string, user: string, slot?: string | null, boarding?: boolean) =>
+  `${shift}|${user}|${boarding ? "boarding" : slot ?? ""}`;
+
+// The manager's mark on one proposed seat or boarding entry, in the agent's review loop: "keep" becomes a lock for
+// the next round, "reject" is excluded (that person in that ambulance, or on the boarding order). Both are data for
+// the next round, never card notes.
+function MarkPick({ value, onChange, label }: { value?: Mark; onChange: (m?: Mark) => void; label: string }) {
+  return (
+    <span className="row" role="group" aria-label={`סימון ${label}`}>
+      <button type="button" className={value === "keep" ? "btn small" : "btn small ghost"} aria-pressed={value === "keep"}
+              onClick={() => onChange(value === "keep" ? undefined : "keep")}>להשאיר</button>
+      <button type="button" className={value === "reject" ? "btn small" : "btn small ghost"} aria-pressed={value === "reject"}
+              onClick={() => onChange(value === "reject" ? undefined : "reject")}>לדחות</button>
+    </span>
+  );
 }
 interface Lock { user_id: string; shift: ShiftKind; slot_key?: string; boarding?: boolean }
 
@@ -110,6 +130,7 @@ export function ProposalsPanel({ dayId, onApplied }: { dayId: string; onApplied:
   const [circumstances, setCircumstances] = useState("");
   const [feedback, setFeedback] = useState("");
   const [locks, setLocks] = useState<Lock[]>([]);
+  const [marks, setMarks] = useState<Record<string, Mark>>({});
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -133,7 +154,7 @@ export function ProposalsPanel({ dayId, onApplied }: { dayId: string; onApplied:
     const t = window.setTimeout(() => load(current!.id), 2000);
     return () => window.clearTimeout(t);
   }, [pending, current, load]);
-  useEffect(() => { setLocks(current?.locks ?? []); setFeedback(""); }, [current?.id]); // eslint-disable-line
+  useEffect(() => { setLocks(current?.locks ?? []); setFeedback(""); setMarks({}); }, [current?.id]); // eslint-disable-line
   useEffect(() => { if (current && !pending) setNote((n) => (n && n.includes("בבנייה") ? null : n)); }, [current, pending]);
 
   // `returnsProposal`: the action answers with a proposal (a new one or a new version), which is then shown. Other
@@ -162,6 +183,14 @@ export function ProposalsPanel({ dayId, onApplied }: { dayId: string; onApplied:
   const toggle = (l: Lock) => setLocks(isLocked(l) ? locks.filter((x) => !(x.user_id === l.user_id &&
     x.shift === l.shift && !!x.boarding === !!l.boarding)) : [...locks, l]);
   const editable = current?.status === "ready";
+  // In the agent's review loop (D-103) the manager approves or rejects with marks; revise/lock is for other versions.
+  const inLoop = !!current?.review?.waiting && editable && !current?.stale;
+  const lastRound = !!current?.review && current.review.round >= current.review.max_rounds;
+  const setMark = (k: string, m?: Mark) => setMarks((prev) => {
+    const next = { ...prev };
+    if (m) next[k] = m; else delete next[k];
+    return next;
+  });
 
   return (
     <section className="card stack proposal">
@@ -209,6 +238,16 @@ export function ProposalsPanel({ dayId, onApplied }: { dayId: string; onApplied:
           {current.status === "failed" && current.errors.map((e, i) => <div key={i} className="error">{e.message}</div>)}
           {current.circumstances && <span className="muted">נסיבות: {current.circumstances}</span>}
           {current.feedback && <span className="muted">משוב לגרסה זו: {current.feedback}</span>}
+          {current.review?.in_loop && current.review.waiting && (
+            <div className="notice" role="status">
+              סבב {current.review.round} מתוך {current.review.max_rounds} · ממתין לאישורך: לאשר, או לדחות עם סימונים והערה לסבב הבא
+            </div>
+          )}
+          {current.review?.decision?.final && (
+            <div className="notice" role="status">
+              הסוכן סיים {current.review.max_rounds} סבבים בלי אישור. אפשר להשלים בבחירה ידנית, להחיל את הגרסה כפי שהיא או לערוך בלוח.
+            </div>
+          )}
           {current.stale && (
             <div className="notice">
               הנתונים השתנו מאז שההצעה נבנתה: {current.changed?.map((c) => c.message).join(", ")}. אי אפשר להחיל אותה;
@@ -267,7 +306,10 @@ export function ProposalsPanel({ dayId, onApplied }: { dayId: string; onApplied:
                       <div key={u} className="stack">
                         <div className="person">
                           <span className="badge youth">+</span> <strong>{name(u)}</strong>
-                          {editable && (
+                          {inLoop ? (
+                            <MarkPick label={name(u)} value={marks[markKey(s.kind, u, c.slot_key)]}
+                              onChange={(m) => setMark(markKey(s.kind, u, c.slot_key), m)} />
+                          ) : editable && (
                             <label className="muted"><input type="checkbox" checked={isLocked({ user_id: u, shift: s.kind, slot_key: c.slot_key })}
                               onChange={() => toggle({ user_id: u, shift: s.kind, slot_key: c.slot_key })} /> נעילה</label>
                           )}
@@ -337,7 +379,11 @@ export function ProposalsPanel({ dayId, onApplied }: { dayId: string; onApplied:
                     <div className="person">
                       <span className="muted">{i + 1}.</span>
                       {isNew ? <><span className="badge youth">+</span> <strong>{name(u)}</strong></> : <span>{name(u)}</span>}
-                      {isNew && editable && p.kind === "fill" && (
+                      {isNew && inLoop && (
+                        <MarkPick label={name(u)} value={marks[markKey("evening", u, null, true)]}
+                          onChange={(m) => setMark(markKey("evening", u, null, true), m)} />
+                      )}
+                      {isNew && editable && !inLoop && p.kind === "fill" && (
                         <label className="muted"><input type="checkbox" checked={isLocked({ user_id: u, shift: "evening", boarding: true })}
                           onChange={() => toggle({ user_id: u, shift: "evening", boarding: true })} /> נעילה</label>
                       )}
@@ -352,7 +398,41 @@ export function ProposalsPanel({ dayId, onApplied }: { dayId: string; onApplied:
             </div>
           )}
 
-          {editable && !current.stale && (
+          {inLoop && (
+            <div className="stack">
+              <label className="field">
+                הערה לסבב הבא (לסוכן, לסבב הזה בלבד, לא נשמרת בכרטיס)
+                <textarea rows={2} maxLength={2000} value={feedback} onChange={(e) => setFeedback(e.target.value)} />
+              </label>
+              <span className="muted">
+                {Object.keys(marks).length > 0
+                  ? `${Object.values(marks).filter((m) => m === "keep").length} להשאיר, ${Object.values(marks).filter((m) => m === "reject").length} לדחות`
+                  : "אפשר לסמן שיבוצים להשאיר או לדחות. הסימונים וההערה ישמשו את הסוכן בסבב הבא"}
+              </span>
+              <div className="row">
+                <button className="btn primary small" disabled={busy} onClick={() => window.confirm(
+                  "לאשר את ההצעה? היא תוחל על הטיוטה; הסידור המפורסם לא ישתנה עד לחיצה על פרסום.") && run(async () => {
+                  await api.post(`/api/manage/proposals/${current.id}/review`, { decision: "approve" });
+                  await onApplied();
+                  return { id: current.id };
+                }, "ההצעה אושרה והוחלה על הטיוטה. הפרסום נפרד")}>אישור והחלה על הטיוטה</button>
+                <button className="btn small" disabled={busy} onClick={() => run(
+                  () => api.post(`/api/manage/proposals/${current.id}/review`, {
+                    decision: "reject", comment: feedback.trim() || null,
+                    marks: Object.entries(marks).map(([k, mark]) => {
+                      const [shift, user_id, where] = k.split("|");
+                      return where === "boarding" ? { user_id, shift, boarding: true, mark } : { user_id, shift, slot_key: where, mark };
+                    }),
+                  }),
+                  lastRound ? "ההצעה נדחתה. סבבי הסוכן הסתיימו" : "ההצעה נדחתה. הסבב הבא בבנייה")}>
+                  {lastRound ? "דחייה סופית (ללא סבב נוסף)" : "דחייה ובקשת סבב נוסף"}
+                </button>
+                <button className="btn small ghost" disabled={busy} onClick={() => run(
+                  () => api.post(`/api/manage/proposals/${current.id}/discard`), "ההצעה בוטלה")}>ביטול ההצעה</button>
+              </div>
+            </div>
+          )}
+          {editable && !current.stale && !inLoop && (
             <div className="stack">
               <label className="field">
                 משוב לגרסה מתוקנת (לסבב הזה בלבד, לא נשמר בכרטיס)

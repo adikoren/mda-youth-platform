@@ -1,9 +1,18 @@
 # Scheduling-proposal agent: implementation plan (revised)
 
-> **Current state (2026-12-05, branch `feature/agent-ai-proposals`): D-91 + D-92 + D-93 + D-94 + D-95 + D-96 + D-97 in
-> `docs/DECISIONS.md`.** The agent proposes who takes the free places and why; code decides everything that is a rule;
-> the manager reviews the finished proposal, can ask for revised versions or a repair, applies it to the draft and
-> publishes by hand. Sections further down are kept as history of the 2026-11-02 plan.
+> **Current state (2026-12-08, branch `feature/agent-ai-proposals`): D-91 … D-103 in `docs/DECISIONS.md`.**
+> "Generate proposal" is a LangGraph workflow with the manager in the loop (D-103, `app/agent/workflow.py`):
+>
+> ```
+> eligible (code) → soft_context (code) → ◇ trainees to order? ─ yes → boarding_order (LLM, ≤3 tries) ─┐
+>                                              └─ no / nothing to decide ───────────────────────────────┤
+>                                                schedule (LLM) ⇄ validate (code, ≤3 tries) ◀────────────┘
+>                                                      → save_version (code; fallback if the model fails)
+>                                                      → manager_review (interrupt; state saved in Postgres)
+>                                                          approve → apply_to_draft → END (publish separately)
+>                                                          reject + marks/comment → next round (max 3) → eligible
+> ```
+> Repair keeps the single-call engine (`selection.py`). Sections further down are history.
 
 ## Confirmed requirements (Adi, 2026-11-28, updated 2026-12-05)
 
@@ -21,6 +30,7 @@
 | 10 | Repair: local first, broader only if needed and marked; never touches a locked seat; nothing applied without the manager. | `repair.py` (D-96) |
 | 11 | Apply is atomic, revalidated, never publishes; after publication the published schedule stays until republishing; notifications only on publication, deduplicated. | `apply.py`, D-62 |
 | 12 | Volunteer-card notes: guidance, sensitive notes with Saturday sharing, mentor feedback as "הערה של חונך". | D-94 |
+| 16 | Generate runs as a LangGraph workflow: code eligibility, code soft context, conditional LLM boarding order, LLM schedule, code validation, manager review with approve or reject-with-marks (max 3 rounds), approval applies to the draft. | `workflow.py` (D-103) |
 | 13 | Only attendance confirmed by the date's manager counts as participation; pending is never inferred; replacements and no-shows recorded; republication never rewrites a confirmation. | `scheduling/attendance.py` (D-97) |
 | 14 | Long-term: last confirmed participation per volunteer (correctable by the home-day manager or admin, with a reason) and the journal's case count ("מספר מקרים"); one reader for card and agent. | `scheduling/participation.py`, `mentoring.progress_for` (D-97) |
 | 15 | 60-day operational retention: schedules, boarding lists, attendance, agent proposals and revisions, registration data, date approvals; old scheduling audit payloads stripped. | `scheduling/retention.py` (D-97) |
@@ -85,7 +95,21 @@
   refuses to "choose" a locked person (`locked_seat`), and refuses a stale proposal (`proposal_stale`, the same check as
   apply) instead of silently taking a fresh fingerprint. Test: `test_a_manager_choice_keeps_locks_and_is_refused_on_a_stale_proposal`.
 
+- D-103 review workflow (2026-12-08): `tests/test_agent_workflow.py` (26 tests, scripted model) covers the path through
+  every node, the conditional skip of the boarding node, the boarding order being followed and trainees having to be on
+  it, retries of both LLM nodes, the fallback when the model never passes or is off, rejection marks as data for the
+  next round (kept seat locked, rejected seat refused, comment passed, never a card note), the 3-round limit and the
+  manager finishing by hand, approval applying to the draft, a stale approval refused with the run still waiting,
+  marks limited to the version's own seats, apply/revise routed into the loop, the pause surviving across processes
+  (Postgres checkpoints), and the purge deleting a run's saved state. Browser (isolated stack, agent off, phone width):
+  generate → round 1 with keep/reject marks and a comment → round 2 honouring them (lock, rejection reason, comment,
+  diff) → approve (applied to the draft) → separate publication.
+
 ### Implemented but not verified
+- **UNVERIFIED: the D-103 workflow with the real model.** Each Generate now makes up to two kinds of model calls
+  (boarding order, schedule; each up to 3 tries), so latency and cost per proposal are higher than the old single call;
+  not measured. Not clicked in the browser: the three-rejection ending notice and a manual takeover during the loop
+  (both covered by tests).
 - **UNVERIFIED: any real Claude call.** No `ANTHROPIC_API_KEY` on this machine (2026-12-06). Ready to run:
   `tests/test_agent_live.py`. It checks that the configured model id is valid (`models.retrieve`), then runs the scenarios
   through the real pipeline on the synthetic test world: competing candidates; revision with feedback and a lock; guidance
@@ -146,7 +170,9 @@ anonymization: free text written by managers can still identify people.
 - **Chain on this branch after merging `origin/develop` (266e8fb):**
   `0001_initial_schema → 0002_password_reset_and_google → 0003_sso_registration → 0004_sso_draft_lifecycle` (develop's,
   unchanged) `→ 0005_volunteer_participation → 0006_schedule_proposals → 0007_shift_exceptions_and_fill_proposals →
-  0008_card_notes → 0009_proposal_versions_and_repairs → 0010_confirmed_attendance`. One head (0010). The six agent migrations
+  0008_card_notes → 0009_proposal_versions_and_repairs → 0010_confirmed_attendance → 0011_review_workflow`. One head
+  (0011). 0011 adds the LangGraph checkpoint tables (langgraph-checkpoint-postgres 3.2.1 SQL, frozen) and
+  `schedule_proposals.thread_id` / `review`; the new runtime dependency is pinned in `requirements.txt`. The six agent migrations
   were renumbered from 0003–0008 and kept separate.
 - **Production (read-only inspection 2026-12-05):** develop's 0001–0004, byte-identical files, `alembic_version` = 0004, none of
   this branch's tables. A release of this branch runs 0005–0010 on top.
@@ -160,10 +186,10 @@ anonymization: free text written by managers can still identify people.
   transaction first (otherwise the 0010 downgrade waited forever on its read lock) and rolls a refused downgrade back
   completely. `tests/test_previous_release_compat.py` passes with `MDA_PREVIOUS_BACKEND` pointing at develop's backend: the
   released code runs against the 0010 schema.
-- **Migration id register (to avoid collisions between branches):** 0001–0004 develop; **0005–0010 this branch**. The next free
-  id is **0011**. `feature/remember-me` still has `0005_remember_me` (revises 0004); it was removed from the release and is not on
-  develop. Whichever of the two lands on develop second renumbers: if this branch lands first, Remember Me becomes `0011`
-  revising `0010`; if Remember Me lands first, this branch's six move up by one (`0006`–`0011`). Re-check develop's head
+- **Migration id register (to avoid collisions between branches):** 0001–0004 develop; **0005–0011 this branch**. The next free
+  id is **0012**. `feature/remember-me` still has `0005_remember_me` (revises 0004); it was removed from the release and is not on
+  develop. Whichever of the two lands on develop second renumbers: if this branch lands first, Remember Me becomes `0012`
+  revising `0011`; if Remember Me lands first, this branch's seven move up by one (`0006`–`0012`). Re-check develop's head
   immediately before either merge.
 - Local databases still at old ids of other lines (`mda_test`, `mda_e2e` at Remember Me's 0005, `mda_compat_test` at 0004) are
   not touched; `mda_agent2_test` was at this branch's old "0008" and must be recreated, never stamped.
@@ -180,6 +206,10 @@ Account erasure is a separate planned feature; nothing here implements it. It mu
   `card_note_shares`: `shared_with_id`, `excerpt`, `shared_by_id`.
 - `schedule_proposals` (now 60 days): `created_by_id`, `applied_by_id`, `manager_instructions`, `feedback` (free text),
   `candidates` and `payload` (short ids, guidance texts), `id_map` (short id → user id).
+- LangGraph checkpoint tables `checkpoints`, `checkpoint_blobs`, `checkpoint_writes` (60 days, with the proposals): the
+  workflow state per run, which holds the model request (short ids, guidance texts, circumstances), the id map
+  (short id → user id) and the manager's marks and comments.
+- `schedule_proposals.review` (60 days): the manager's decision, marks (user ids) and comment.
 - `shift_pair_exceptions` (now 60 days): `user_id`, approver and revoker ids.
 - Audit (`audit_events`): `participation_correction` (permanent; object = volunteer, dates from/to); `attendance_confirm`
   and the other scheduling actions (payload and object cleared after 60 days, actor kept).
