@@ -106,6 +106,10 @@
   diff) → approve (applied to the draft) → separate publication.
 
 ### Implemented but not verified
+- **OpenRouter (D-104), mocked only:** `tests/test_agent_openrouter.py` (16 tests, mocked HTTP) checks the request
+  (strict schema, schema-honouring providers only, a generic client name), parsing, every failure code, the mode
+  switch, the whole review workflow through the adapter, and a rate-limited free model leaving a usable proposal. No
+  real OpenRouter call has been made (no key).
 - **UNVERIFIED: the D-103 workflow with the real model.** Each Generate now makes up to two kinds of model calls
   (boarding order, schedule; each up to 3 tries), so latency and cost per proposal are higher than the old single call;
   not measured. Not clicked in the browser: the three-rejection ending notice and a manual takeover during the loop

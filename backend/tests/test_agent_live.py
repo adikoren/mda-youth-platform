@@ -23,8 +23,11 @@ from app.agent.llm import ClaudeLLM
 from app.agent.selection import outcome_of, run_selection, validate_answer
 from app.core.config import get_settings
 
-pytestmark = pytest.mark.skipif(not (os.environ.get("ANTHROPIC_API_KEY") and os.environ.get("MDA_AGENT_LIVE") == "1"),
-                                reason="live Claude check: set ANTHROPIC_API_KEY and MDA_AGENT_LIVE=1")
+PROVIDER = os.environ.get("MDA_AGENT_LIVE_PROVIDER", "claude")   # "claude" or "openrouter"
+_KEY = os.environ.get("MDA_OPENROUTER_API_KEY") if PROVIDER == "openrouter" else os.environ.get("ANTHROPIC_API_KEY")
+pytestmark = pytest.mark.skipif(not (_KEY and os.environ.get("MDA_AGENT_LIVE") == "1"),
+                                reason="live model check: set MDA_AGENT_LIVE=1 and ANTHROPIC_API_KEY "
+                                       "(or MDA_AGENT_LIVE_PROVIDER=openrouter and MDA_OPENROUTER_API_KEY)")
 
 SYNTHETIC = {
     "date": "2030-01-10", "saturday": False,
@@ -61,8 +64,7 @@ SYNTHETIC = {
 
 
 def test_real_claude_builds_a_checked_proposal_from_synthetic_data():
-    s = get_settings()
-    llm = ClaudeLLM(s.agent_model, s.agent_effort)
+    llm = _llm()
     result = run_selection(llm, SYNTHETIC)
     assert result.ok, result.errors
     assert validate_answer(SYNTHETIC, result.answer) == []
@@ -87,6 +89,9 @@ REPORT: dict = {}
 
 def _llm(model=None):
     s = get_settings()
+    if PROVIDER == "openrouter":
+        from app.agent.llm import OpenRouterLLM
+        return OpenRouterLLM(model or s.openrouter_model, _KEY, s.openrouter_base_url, s.openrouter_timeout_seconds)
     return ClaudeLLM(model or s.agent_model, s.agent_effort)
 
 
@@ -162,6 +167,12 @@ def live_thursday(world, clock):
 
 def test_live_configured_model_is_valid():
     llm = _llm()
+    if PROVIDER == "openrouter":
+        import httpx
+        ids = {m["id"] for m in httpx.get(get_settings().openrouter_base_url + "/models", timeout=30).json()["data"]}
+        REPORT["model_check"] = {"provider": "openrouter", "configured": llm.model, "listed": llm.model in ids}
+        assert llm.model in ids
+        return
     info = llm.client.models.retrieve(llm.model)
     REPORT["model_check"] = {"configured": llm.model, "api_id": info.id}
     assert info.id == llm.model

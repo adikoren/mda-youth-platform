@@ -63,6 +63,13 @@ class Settings(BaseSettings):
     agent_mode: str = "off"
     agent_model: str = "claude-opus-5-5"
     agent_effort: str = "high"
+    # "openrouter" (testing with synthetic data only): an OpenRouter model through its OpenAI-compatible API. Free
+    # (":free") endpoints may keep prompts and outputs and are limited to 20 requests/minute and 50 or 1,000 a day.
+    # The key comes from MDA_OPENROUTER_API_KEY (never in Git).
+    openrouter_api_key: str = ""
+    openrouter_model: str = "nvidia/nemotron-3.5-super-vl:free"
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_timeout_seconds: float = 180.0
 
     # Google sign-in (OpenID Connect). Enabled only when both values are set.
     google_client_id: str = ""
