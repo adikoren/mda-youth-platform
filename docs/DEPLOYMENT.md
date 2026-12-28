@@ -207,6 +207,85 @@ Update this list from the section 4 output, not from older documents.
 11. **Phone notifications for scheduling events.** Not built. Application work, not server work.
 12. **Data.** Unknown. Before real users: confirm that demo data has been removed and that an admin exists (`bootstrap-admin`).
 
+## Release 2026-11-28: automatic date opening (D-85) and Saturday morning (D-86)
+
+> **Not deployable as written.** This section and `deploy/droplet/deploy-auto-open.sh` are built from commit `903d603` plus the auto-open change, and the script refuses to overwrite files that differ from that base. `main` has moved well past it (Resend email, scheduling agent, Google sign-up, Remember Me, card notes), so a run against the current server would be refused by the checksum check or, if the check were bypassed, would replace newer code. Do not run any mode against production until the script is rebuilt from current `main` with fresh checksums and tested on a copy of the server.
+
+The script runs on the Droplet as root and embeds the three changed backend files and `install-worker.sh`. The steps below describe what it does when it is rebuilt.
+
+```bash
+# On the Mac, in the project folder:
+ssh root@188.166.161.195 'MODE=preflight bash -s' < deploy/droplet/deploy-auto-open.sh   # read-only
+ssh root@188.166.161.195 'MODE=deploy bash -s'    < deploy/droplet/deploy-auto-open.sh
+# Only if needed:
+ssh root@188.166.161.195 'MODE=rollback BACKUP=/var/backups/mda/predeploy-<stamp> bash -s' < deploy/droplet/deploy-auto-open.sh
+```
+
+### Preflight
+
+Preflight changes nothing. It reports:
+
+- the service paths and API health; an unhealthy API fails preflight;
+- that each deployed file matches the expected base by checksum (deploy refuses to overwrite anything else);
+- the migration revision;
+- the current registration templates, and any weekday without one;
+- future dates, users, push subscriptions and outbox counts;
+- how many old schedules the worker's retention step would purge.
+
+### Deploy
+
+1. **Backup:**
+   - `pg_dump -Fc` runs inside an exported **snapshot**, and row counts of 12 main tables are read in that same snapshot.
+   - The dump is restored into a scratch database, the scratch counts must equal the snapshot counts, and the scratch database is dropped.
+   - Concurrent writes during the backup therefore cannot cause a false mismatch; the live database is never compared.
+   - The code folder, `/etc/mda/env`, the unit files and the Caddyfile are archived, together with the worker's prior state (exists / enabled / running), to `/var/backups/mda/predeploy-<stamp>/` (root only).
+2. **Snapshot:** existing future dates and template rows are recorded.
+3. **Install:** the release files are installed with the original owner and mode, after a compile check.
+4. **Templates:** `app.cli init` adds only missing weekday templates. Deploy stops if any existing row changed.
+5. **API:** restarted. The health check must answer `{"ok": true}` within 30 s, otherwise deploy stops.
+6. **Worker:** installed (or restarted) with `Restart=always` and enabled at boot. It must be active, and at least 2 passes of the newly started worker must appear with no error.
+7. **Verification:**
+   - every date whose window is open now exists;
+   - auto-created dates have evening only, or morning and evening on Saturday, all open;
+   - eligible active users are counted with the same predicate `GET /api/registrations` uses;
+   - there are no duplicate dates;
+   - previously existing dates are unchanged;
+   - further passes create nothing.
+8. **Final checks:** API healthy and worker active again.
+
+Deploy stops if the retention step would purge anything (D-64), unless `ALLOW_RETENTION=1` is set.
+
+**Exit status:** `0` only if every check passed. Any failed check stops the script with status `1` and a `STOPPED:` line. `OK` is printed only for passed checks, and `DEPLOYED` / `ROLLED BACK` / `BACKUP VERIFIED` only at the end of a fully successful run.
+
+`MODE=backup` makes the same verified backup on its own (to `/var/backups/mda/manual-<stamp>/`) and changes nothing else.
+
+### Rollback
+
+1. Stops any running worker **first**, so it never runs half-restored code.
+2. Restores the three files.
+3. Restores the worker to its state before the release: removed if it did not exist; otherwise its unit file, enabled/disabled and running/stopped exactly as recorded.
+4. Restarts the API and checks that it is healthy and that the worker state matches. Otherwise it exits 1.
+
+The database is not touched; dates that were created automatically, and templates that were added, remain. A full database restore command is printed. Use it only if really needed.
+
+### Tested failure paths (simulated production, 2026-11-28)
+
+| Scenario | Result |
+|---|---|
+| Backup while about 70 000 rows were inserted concurrently | exit 0; snapshot 2 843 rows = restored 2 843, while live already had 5 204 |
+| Restore step fails | exit 1, `STOPPED: restore test failed`, no scratch database left |
+| API does not come back after the deploy restart | exit 1 at step 5, no `DEPLOYED`; a following rollback exits 0 |
+| Worker does not start | exit 1, `mda-worker is not active`; rollback removes the new worker |
+| Pre-existing worker (enabled, running old code) | deploy exit 0; rollback stops it first, restores the old code, and leaves it enabled and running |
+| Rollback while the API stays down | exit 1, no `ROLLED BACK`; a second rollback exits 0 |
+| Rollback when the worker had been stopped and disabled | stays stopped and disabled, exit 0 |
+| Preflight with the API down | exit 1 |
+
+### Side effects to expect
+
+- (Recorded on 2026-11-28.) Openings from the last 2 days create in-app "ההרשמה נפתחה" messages for eligible users.
+- Queued outbox rows are marked `simulated`. No phone or email is sent: there is no phone channel, and there were 0 push subscriptions on 2026-11-28.
+
 ## 6. Releasing new code
 
 How code reaches the Droplet is not recorded in the repository. Use the same order whatever the method:
