@@ -119,7 +119,7 @@ test("a private trainee note is not shown to the Day Manager of that trainee", a
 test("a youth manager sees trainee progress but not the case content", async ({ page }) => {
   await login(page, { email: "youth.manager@example.test", password: process.env.E2E_PASSWORD ?? "" });
   await page.goto("/manage/trainees/day/4");
-  await expect(page.getByText(/נסיעות/).first()).toBeVisible();          // progress is visible
+  await expect(page.getByText(/מספר מקרים/).first()).toBeVisible();          // progress is visible
   // Not a link: a youth manager cannot open the journal from the list (journal_access is false).
   await expect(page.locator("a.card.list-link")).toHaveCount(0);
   await page.goto(`/journal/${traineeIdByEmail(firstTraineeEmailOnWeekday(4))}`);
