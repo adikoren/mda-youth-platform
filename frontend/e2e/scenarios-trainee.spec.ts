@@ -6,9 +6,9 @@ import { ACCOUNTS, login } from "./helpers";
 test("adding a ride counts once and selects the new ride", async ({ page }) => {
   await login(page, ACCOUNTS.admin);
   await page.goto("/manage/trainees/day/4");
-  await page.locator("a.card.list-link", { hasNotText: "0 נסיעות" }).first().click();
+  await page.locator("a.card.list-link", { hasNotText: "מספר מקרים: 0" }).first().click();
   const header = page.getByLabel("סיכום החניך");
-  // The header reads "<name>" then "<n> נסיעות": the count is the second strong element.
+  // The header reads "<name>" then "מספר מקרים: <n>": the count is the second strong element.
   const countCell = header.locator("strong").nth(1);
   const countBefore = Number((await countCell.textContent()) ?? "0");
 
