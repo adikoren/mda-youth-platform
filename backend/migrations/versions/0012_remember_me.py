@@ -14,8 +14,8 @@ hours. That is a weaker policy, not data loss, so the downgrade is a rollback pa
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0005"
-down_revision = "0004"
+revision = "0012"
+down_revision = "0011"
 branch_labels = None
 depends_on = None
 
