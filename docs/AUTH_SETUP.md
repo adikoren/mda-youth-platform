@@ -168,3 +168,12 @@ the person makes their Remember Me choice. Nothing is extended or invalidated au
 - Cookies: HttpOnly, SameSite=Lax, and Secure when `MDA_COOKIE_SECURE=true` (required behind HTTPS).
 
 **Not in scope:** passkeys, biometric sign-in and device management.
+## 5. Backlog: session revocation for account deletion and blocking (not implemented)
+
+These are separate backlog items. When they are built, they must meet these requirements:
+- **Account deletion:** revoke every session of the account (`sessions.revoked_at`) in the same transaction that
+  removes or anonymises the account; keep Google identities and drafts from being reused (delete `external_identities`
+  rows and any `sso_signups` for the account's identities).
+- **Blocking (status `inactive`):** revoke every session at the moment of blocking, not only refuse them on the next
+  request. The next-request refusal already exists as a backstop.
+- **Both:** write an audit row, and add a test that a copied cookie stops working immediately.
