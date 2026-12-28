@@ -4,10 +4,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { dateTexts, firstTraineeEmailOnWeekday, setWindow, sql, thursdayWithRegistrations, traineeIdByEmail, upcomingDate } from "./db";
 import { ACCOUNTS, login, openDayBoard } from "./helpers";
 
-// These scenarios change shared state (invitations, windows, drafts), so they run once, on the phone project.
-test.beforeEach(async ({}, testInfo) => {
-  test.skip(testInfo.project.name !== "phone", "shared-state scenarios run once per e2e database");
-});
+// These scenarios change shared state (invitations, windows, drafts). Each project run starts from a fresh database
+// (scripts/e2e-stack.sh up, see `npm run e2e:fresh`), so they run on every project.
 
 const INVITEE = "שירה כהן";            // unique name of demo.v007 (home Monday)
 const INVITEE_ACCOUNT = ACCOUNTS.monVolunteer;
@@ -121,7 +119,7 @@ test("a private trainee note is not shown to the Day Manager of that trainee", a
 test("a youth manager sees trainee progress but not the case content", async ({ page }) => {
   await login(page, { email: "youth.manager@example.test", password: process.env.E2E_PASSWORD ?? "" });
   await page.goto("/manage/trainees/day/4");
-  await expect(page.getByText(/נסיעות/).first()).toBeVisible();          // progress is visible
+  await expect(page.getByText(/מספר מקרים/).first()).toBeVisible();          // progress is visible
   // Not a link: a youth manager cannot open the journal from the list (journal_access is false).
   await expect(page.locator("a.card.list-link")).toHaveCount(0);
   await page.goto(`/journal/${traineeIdByEmail(firstTraineeEmailOnWeekday(4))}`);
