@@ -4,10 +4,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { dateTexts, firstTraineeEmailOnWeekday, setWindow, sql, thursdayWithRegistrations, traineeIdByEmail, upcomingDate } from "./db";
 import { ACCOUNTS, login, openDayBoard } from "./helpers";
 
-// These scenarios change shared state (invitations, windows, drafts), so they run once, on the phone project.
-test.beforeEach(async ({}, testInfo) => {
-  test.skip(testInfo.project.name !== "phone", "shared-state scenarios run once per e2e database");
-});
+// These scenarios change shared state (invitations, windows, drafts). Each project run starts from a fresh database
+// (scripts/e2e-stack.sh up, see `npm run e2e:fresh`), so they run on every project.
 
 const INVITEE = "שירה כהן";            // unique name of demo.v007 (home Monday)
 const INVITEE_ACCOUNT = ACCOUNTS.monVolunteer;
