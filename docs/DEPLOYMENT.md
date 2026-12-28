@@ -1,6 +1,6 @@
 # Deployment: DigitalOcean Droplet (production)
 
-Status: 2026-12-03. The application runs on an existing DigitalOcean **Droplet** (IP 188.166.161.195). Public address: **https://youthrishon.com** (`www` is served by the same site). The old `https://188-166-161-195.sslip.io` address redirects to `https://youthrishon.com` with HTTP 308. Do not provision another server or move providers.
+Status: 2026-12-03. The application runs on an existing DigitalOcean **Droplet** (IP 165.22.16.233, droplet `mda-app-6usd`; the former droplet `mda-prod` at 188.166.161.195 is stopped). Public address: **https://youthrishon.com** (`www` is served by the same site). The old `https://188-166-161-195.sslip.io` address redirects to `https://youthrishon.com` with HTTP 308. Do not provision another server or move providers.
 
 This file replaces the earlier App Platform plan (D-87). That plan is in git history on `develop`.
 
@@ -105,7 +105,7 @@ Then re-check the headers with the public command in 4.9.
 
 ## 4. Read-only verification (run and paste results back before changing anything)
 
-Nothing below modifies the server. Run section 4.1 to 4.9 as root over SSH, for example `ssh root@188.166.161.195`. Paste the output, but **remove any secret before sharing**. The commands print names and modes, never values.
+Nothing below modifies the server. Run section 4.1 to 4.9 as root over SSH, for example `ssh root@165.22.16.233`. Paste the output, but **remove any secret before sharing**. The commands print names and modes, never values.
 
 ### 4.1 Services and the worker
 
@@ -215,10 +215,10 @@ The script runs on the Droplet as root and embeds the three changed backend file
 
 ```bash
 # On the Mac, in the project folder:
-ssh root@188.166.161.195 'MODE=preflight bash -s' < deploy/droplet/deploy-auto-open.sh   # read-only
-ssh root@188.166.161.195 'MODE=deploy bash -s'    < deploy/droplet/deploy-auto-open.sh
+ssh root@165.22.16.233 'MODE=preflight bash -s' < deploy/droplet/deploy-auto-open.sh   # read-only
+ssh root@165.22.16.233 'MODE=deploy bash -s'    < deploy/droplet/deploy-auto-open.sh
 # Only if needed:
-ssh root@188.166.161.195 'MODE=rollback BACKUP=/var/backups/mda/predeploy-<stamp> bash -s' < deploy/droplet/deploy-auto-open.sh
+ssh root@165.22.16.233 'MODE=rollback BACKUP=/var/backups/mda/predeploy-<stamp> bash -s' < deploy/droplet/deploy-auto-open.sh
 ```
 
 ### Preflight

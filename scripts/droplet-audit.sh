@@ -2,7 +2,7 @@
 # Read-only audit of the production Droplet. Changes nothing, prints no secret values.
 #
 # Run from your Mac (in the project folder):
-#   ssh root@188.166.161.195 'bash -s' < scripts/droplet-audit.sh > droplet-audit.txt
+#   ssh root@165.22.16.233 'bash -s' < scripts/droplet-audit.sh > droplet-audit.txt
 # Then read droplet-audit.txt (or share it). Environment variables are listed by NAME only,
 # except a few non-secret settings whose values are shown.
 set -u
