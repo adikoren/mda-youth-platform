@@ -42,9 +42,11 @@ Read CLAUDE.md and all referenced Markdown files. We are starting with architect
 
 ## Git workflow (applies to every session)
 
-- `main`: stable, production-ready code only. Never develop or commit directly on `main`. Code reaches `main` only by merging `develop`, through a pull request the owner approves.
-- `develop`: integration and testing. Feature branches are merged here first.
-- `feature/*`: all new development, bug fixes and cleanup. Always create them from `develop`, never from `main` and never from another feature branch unless the owner says so.
-- The path is always `feature/*` → `develop` → `main`. Do not skip `develop`.
-- Never rebase, reset or force-push a shared branch. Never merge or deploy without the owner's approval.
-- Do not touch the `agent` branch (scheduling agent) unless the owner asks.
+- `main` is the only long-lived branch and the production branch. Code reaches `main` only through a pull request the owner approves. There is no `develop` branch; do not create one.
+- Every feature, fix or cleanup gets its own branch: `feature/<name>`, `fix/<name>` or `chore/<name>`, created from an up-to-date `origin/main` (`git fetch origin` first).
+- Open one pull request per branch into `main`. Do not merge a pull request yourself; the owner merges it.
+- Never commit directly on `main`. Never force-push or rewrite a branch that has an open pull request.
+- Before editing, run `git status` and `git worktree list`. Use a separate worktree for parallel work.
+- Before opening a pull request, run the backend suite on a `_test` database, and run `npm run e2e:fresh` in `frontend/` when the UI changes.
+- Never use bare `git stash`; the stash list is shared by all worktrees.
+- Deployment is separate from merging. A task branch never deploys, SSHes to the Droplet or changes production; follow `docs/DEPLOYMENT.md`.
