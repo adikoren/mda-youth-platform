@@ -333,3 +333,130 @@ database has to be recreated.
 
 **Automated checks:** `test_sso_drafts.py` (refusal, corrective upgrade from the merged 0003),
 `test_previous_release_compat.py` (previous release against the new schema).
+
+## 9. Database on Layerbase (decided 2026-12-06: database only)
+
+Scope: the production PostgreSQL moves to a Layerbase managed database. The Droplet (188.166.161.195) keeps Caddy, the static frontend, `mda-api` and `mda-worker`. Nothing else moves. Layerbase is a database service; the application is not deployed there.
+
+Status: **not started.** Nothing below has run against production. Every step needs the owner's go-ahead on the day.
+
+### 9.1 Facts to confirm before the window
+
+Record the answers here, not the secrets.
+
+| Item | Value | How to check |
+|---|---|---|
+| Layerbase PostgreSQL major version | must be 16 (dev and deploy use 16) | Layerbase dashboard, or `select version();` |
+| Layerbase region | as close to Frankfurt as Layerbase offers | Layerbase dashboard |
+| Layerbase IP allowlist | allow `188.166.161.195` (the Droplet's public IP) | Layerbase dashboard |
+| Layerbase backups | schedule and retention | Layerbase dashboard |
+| Production alembic revision | record it; the Droplet was at `0002` on 2026-12-03 | section 4.4 on the Droplet |
+| Deployed code revision | must match the revision the migration targets | section 4.3 on the Droplet |
+
+Do not start the window until the Droplet's revision is known and matches the code being deployed.
+
+### 9.2 Create the Layerbase databases
+
+- `mda`: production.
+- `mda_dev`: optional, for shared development.
+- `mda_test`: for the test suite only. The suite wipes any database whose name does not end in `_test`, so the name must end in `_test`.
+
+Create one role per database. The password is entered by the owner and stored only in `/etc/mda/env` on the Droplet and in the local `.env`. It is never committed and never pasted in chat.
+
+### 9.3 Connection string
+
+The application reads `MDA_DATABASE_URL`. `backend/app/core/config.py` accepts `postgres://` and `postgresql://` URLs and adds the psycopg driver itself, so this form works:
+
+```
+MDA_DATABASE_URL=postgresql://<user>:<password>@<layerbase-host>:<port>/mda?sslmode=require
+```
+
+`sslmode=require` is required: Layerbase is reached over the internet, not over a private network. `psql` does not accept the `+psycopg` form, so strip it when using `psql`:
+
+```bash
+set -a; . /etc/mda/env; set +a
+SRC="$(printf '%s' "$MDA_DATABASE_URL" | sed 's#+psycopg##')"          # current Droplet database (keep as is)
+```
+
+### 9.4 Test the connection from the Droplet (read-only)
+
+Set `DST` to the Layerbase URL in the same way, in your own shell, without printing it:
+
+```bash
+psql "$DST" -Atc 'select version();'
+psql "$DST" -Atc 'select 1;'
+```
+
+If this fails, stop. Fix the allowlist or the SSL setting first. The production service has not been touched.
+
+### 9.5 Cutover window
+
+Plan about 30 minutes. Writes stop for the duration.
+
+1. Stop writers: `systemctl stop mda-worker mda-api`. Caddy keeps serving the static frontend, which shows errors while the API is down. Put a maintenance note in the window or accept it.
+2. Dump the current production database:
+
+   ```bash
+   install -d -m 700 /var/backups/mda
+   STAMP=$(date +%F-%H%M)
+   pg_dump -Fc --no-owner --no-privileges -d "$SRC" -f /var/backups/mda/layerbase-cutover-$STAMP.dump
+   pg_restore --list /var/backups/mda/layerbase-cutover-$STAMP.dump | grep -c ' TABLE DATA '   # must be > 0
+   ```
+
+3. Restore into Layerbase:
+
+   ```bash
+   pg_restore --no-owner --no-privileges -d "$DST" --exit-on-error /var/backups/mda/layerbase-cutover-$STAMP.dump
+   ```
+
+   Use PostgreSQL 16 client tools on the Droplet (`pg_dump` and `pg_restore` must be at least as new as the server).
+
+4. Verify before switching. Both checks must match:
+
+   ```bash
+   psql "$SRC" -Atc 'select version_num from alembic_version'
+   psql "$DST" -Atc 'select version_num from alembic_version'
+
+   for t in $(psql "$SRC" -Atc "select table_name from information_schema.tables where table_schema='public' order by 1"); do
+     a=$(psql "$SRC" -Atc "select count(*) from \"$t\""); b=$(psql "$DST" -Atc "select count(*) from \"$t\"")
+     [ "$a" = "$b" ] && echo "ok   $t $a" || echo "DIFF $t source=$a target=$b"
+   done
+   ```
+
+   Any `DIFF` line stops the cutover. Do not switch.
+
+5. Switch the application:
+
+   ```bash
+   cp -a /etc/mda/env /etc/mda/env.bak-$STAMP          # keep the old value for rollback
+   # edit /etc/mda/env: replace the MDA_DATABASE_URL line with the Layerbase URL (9.3)
+   systemctl restart mda-api mda-worker
+   systemctl is-active mda-api mda-worker
+   curl -sS https://youthrishon.com/api/health          # expect {"ok":true}
+   journalctl -u mda-worker --since "-2 min" --no-pager | grep -c 'pass:'   # expect at least 1
+   ```
+
+
+### 9.6 Rollback
+
+- Before writes have gone to Layerbase: restore the old environment file and restart:
+
+  ```bash
+  cp -a /etc/mda/env.bak-$STAMP /etc/mda/env && systemctl restart mda-api mda-worker
+  ```
+
+- After writes have gone to Layerbase: the Droplet database no longer has the newer data. Rolling back then loses everything written on Layerbase since the cutover. Decide with the owner which data to keep before rolling back; do not switch back silently.
+
+Keep the Droplet's PostgreSQL running and unused until the owner has confirmed the new database for a set period. Then remove it, with the owner's approval.
+
+### 9.7 Development
+
+- `docker-compose.yml` and the local development setup are unchanged. A developer keeps the local database unless they choose to point `MDA_DATABASE_URL` at `mda_dev`.
+- `MDA_TEST_DATABASE_URL` must point at a database whose name ends in `_test`. Never point it at production or `mda_dev`: the suite drops the schema.
+- Migrations: run `alembic upgrade head` against Layerbase only through the cutover steps above, never from a development machine against `mda`.
+
+### 9.8 Still open after this move
+
+- Backups: the Layerbase schedule and a tested restore are required before real data is stored. Section 5, item 7.
+- Monitoring and the worker alert: section 5, item 8.
+- Google sign-in: still registered to the old `sslip.io` address. Update it if sign-in is enabled.

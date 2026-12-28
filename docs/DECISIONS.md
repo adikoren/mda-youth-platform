@@ -321,3 +321,16 @@ Date: 2026-10-12 (milestones A, B and C; D-27 decided, D-43–D-45 added the sam
   - Open items are listed in `docs/DEPLOYMENT.md` ("Missing or unverified").
   - Backups (D-82): the destination is now to be chosen within DigitalOcean (Droplet backups and/or a `pg_dump` to Spaces); Backblaze B2 was part of the Hetzner choice.
 
+
+- **D-103 Database moves to Layerbase; the application stays on the Droplet** (2026-12-06, decided by Adi). **Superseded by D-104:** Layerbase was not used; see D-104. Narrows D-87's "no provider move": only the PostgreSQL database moves to a Layerbase managed database (PostgreSQL 16, Frankfurt-area region to be confirmed). Caddy, the static frontend, `mda-api` and `mda-worker` stay on the DigitalOcean Droplet `mda-prod`. Layerbase is a database service, so it does not replace the application host.
+  - The cutover is a planned window: stop the API and worker, `pg_dump -Fc`, `pg_restore` into Layerbase, compare the alembic revision and per-table row counts, then switch `MDA_DATABASE_URL` in `/etc/mda/env` and restart. Rollback is defined in `docs/DEPLOYMENT.md` section 9.6.
+  - The database connection needs SSL (`sslmode=require`) and an IP allowlist entry for the Droplet.
+  - Development is unchanged: local Postgres stays the default. The test suite still wipes only `*_test` databases.
+  - Backups and restore testing are still open (`docs/DEPLOYMENT.md` section 9.8).
+  - Tests: none added. The change is a runbook; `backend/app/core/config.py` already accepts the URL form.
+- **D-104 Production runs on a new $6 Droplet with Aiven PostgreSQL (free plan)** (2026-12-28, decided by Adi). Supersedes D-103 and the production host in D-87.
+  - Application host: new DigitalOcean Droplet `mda-app-6usd` (`s-1vcpu-1gb`, 165.22.16.233, Ubuntu 24.04, Python 3.12, Caddy, Node 22). Code in `/opt/mda` from `main`; `mda-api` and `mda-worker` run as systemd units; Caddy serves `youthrishon.com` and `www`. The old `mda-prod` Droplet (188.166.161.195) is stopped and kept only as a fallback until it is destroyed with the owner's approval.
+  - Database: Aiven for PostgreSQL, free plan, 18.7. Free services can be powered off when idle; check Aiven notifications and the service status when the site is unreachable.
+  - Cutover (2026-12-28): API and worker stopped on the old host, final `pg_dump -Fc`, `pg_restore` into Aiven, row counts matched for all 38 tables (410 rows), alembic 0004, DNS A record moved to 165.22.16.233 (TTL lowered to 300 first).
+  - Email: Resend, sending only password-reset mail; the worker's outbox is still `simulated` (`MDA_PUSH_CHANNEL` is `none`).
+  - Test settings on the new host were replaced with production settings the same day; no secrets are stored in the repository.
