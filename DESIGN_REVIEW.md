@@ -66,7 +66,7 @@ Slot counts and volunteer capacities are entered/adjusted by management. Baselin
 - Cancellation edited in a draft does not remove live assignments or revoke access until publication. On publication, apply cancellation, waiting state and permission changes atomically and create change notifications.
 - Warn before navigating away with unpublished edits. Browser exit detection is best effort. Send a manager reminder after 10 minutes without editing activity while dirty unpublished changes remain. Use persisted draft activity and deduplication to avoid reminder floods. Reminder cadence after the first notification is an implementation detail to document.
 - HARD BLOCK: one active assignment per person per shift within one schedule version. A person cannot occupy two ambulance slots in the same shift. Moving a person replaces their draft assignment.
-- HARD BLOCK: a trainee cannot be assigned to both reinforcement and evening on the same date/version.
+- HARD BLOCK: a trainee cannot be assigned to both reinforcement and evening on the same date/version. Superseded 2026-11-28 (D-91): reinforcement + evening, and Saturday morning + evening, are blocked for every volunteer unless the responsible manager approved that volunteer, date and pair; publication is never an approval.
 - Capacity is a SOFT WARNING: "הוגדרו 2 מקומות, אך משובצים 3 מתנדבים". Managers may keep the over-capacity crew and publish. Remove old slot_full rejection and last-seat-only-one-wins tests.
 - Do not block crew role composition, a trainee without a formal mentor, or legitimate morning/evening selections. Do not impose a blanket one-assignment-per-date constraint.
 
@@ -215,7 +215,7 @@ audit_events: actor/action/object/time/minimized metadata. Admin edits audited. 
 | Save ride/assessment | Actor/field authorization, idempotent create, atomic sequence allocation and versioned part update; audit; progress consistent. Preserve client draft on failures. |
 | Transfer day/revoke sharing | Change current relationship and audit atomically; next request uses updated policy; no session re-login necessary. |
 
-HARD: authorization boundaries (admin override defined above), manual publication, draft isolation, same-person double ambulance assignment in one shift, trainee reinforcement+evening, unique identities/ride sequences and field validation. Full-shift signup on Friday/Saturday/holiday/eve.
+HARD: authorization boundaries (admin override defined above), manual publication, draft isolation, same-person double ambulance assignment in one shift, reinforcement+evening and Saturday morning+evening without an exception approval (D-91), unique identities/ride sequences and field validation. Full-shift signup on Friday/Saturday/holiday/eve.
 
 SOFT: capacity excess, role composition, trainee without mentor, late registration, guest awaiting confirmation. No algorithmic prioritization. Locks protect consistency, not a slot_full rule; remove unsupported claims about microsecond latency or guaranteed delivery/performance.
 

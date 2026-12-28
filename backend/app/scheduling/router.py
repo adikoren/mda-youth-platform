@@ -3,7 +3,7 @@ manager board API. Draft endpoints live under /api/manage and require manages_da
 import uuid
 from datetime import date, datetime, time, timedelta
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
@@ -100,7 +100,8 @@ def my_next_assignment(actor: Actor = Depends(get_active_actor), db: Session = D
 
 
 @router.get("/people/{user_id}")
-def person_profile(user_id: uuid.UUID, actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db)):
+def person_profile(user_id: uuid.UUID, actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db),
+                   now: datetime = Depends(now_dep)):
     """A volunteer's personal profile, for the viewers allowed by app.access.policies.can_view_profile."""
     from app.access.policies import can_view_profile
     from app.accounts.models import User
@@ -110,9 +111,34 @@ def person_profile(user_id: uuid.UUID, actor: Actor = Depends(get_active_actor),
         raise not_found("profile_not_found", "הפרופיל לא נמצא")
     p = people(db, {user_id})[user_id]
     wd = p.home_weekday
-    return {"id": str(user_id), "full_name": p.full_name, "level": p.level,
-            "home_weekday": wd, "home_weekday_name": WEEKDAY_NAMES_HE[wd] if wd is not None else None,
-            "phone": p.phone}
+    out = {"id": str(user_id), "full_name": p.full_name, "level": p.level,
+           "home_weekday": wd, "home_weekday_name": WEEKDAY_NAMES_HE[wd] if wd is not None else None,
+           "phone": p.phone}
+    if actor.is_admin or actor.is_youth_manager or actor.is_day_manager:
+        # Professional facts for managers (D-97), from the same reader the agent uses. Boarding-only places, late
+        # cancellations and pending attendance cover the retained 60 days only; none of them is participation.
+        from app.accounts.models import User as U
+        from app.scheduling import participation
+
+        def dated(rows):
+            return [{"date": d.isoformat(), "shift": kind} for d, kind in rows.get(user_id, [])]
+
+        out["late_cancellations"] = dated(participation.late_cancellations(db, {user_id}, limit=10))
+        out["boarding_only"] = dated(participation.boarding_only(db, {user_id}, limit=10))
+        last = participation.last_confirmed(db, {user_id}).get(user_id)
+        out["last_confirmed_participation"] = last.isoformat() if last else None
+        out["attendance_pending"] = participation.pending_attendance(db, {user_id}, now).get(user_id, 0)
+        summary = participation.summaries(db, {user_id}).get(user_id)
+        if summary is not None and summary.corrected_at is not None:
+            by = db.get(U, summary.corrected_by_id) if summary.corrected_by_id else None
+            out["participation_correction"] = {"at": summary.corrected_at.isoformat(),
+                                               "by": by.full_name if by else None,
+                                               "reason": summary.correction_reason}
+        out["can_correct_participation"] = participation.can_correct(actor, wd)
+        if p.level == "trainee":
+            from app.mentoring.service import progress_for  # D-39: journal cases + corrections, permanent
+            out["progress"] = progress_for(db, [user_id])[user_id]
+    return out
 
 
 @router.get("/me/history")
@@ -377,3 +403,94 @@ def resolve(attention_id: uuid.UUID, actor: Actor = Depends(get_active_actor), d
             now: datetime = Depends(now_dep)):
     service.resolve_attention(db, actor, attention_id, now)
     return {"ok": True}
+
+
+# ---------------- double-shift exception approvals (D-91) ----------------
+
+class ExceptionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: uuid.UUID
+    pair: str = Field(pattern="^(reinforcement_evening|morning_evening)$")
+
+
+@manage.get("/days/{day_id}/exceptions")
+def list_exceptions(day_id: uuid.UUID, actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db)):
+    """Approvals for this date, active and revoked. Same visibility as the board."""
+    from app.scheduling import exceptions
+    return {"items": exceptions.list_exceptions(db, actor, service.get_day(db, day_id))}
+
+
+@manage.post("/days/{day_id}/exceptions", status_code=201)
+def approve_exception(day_id: uuid.UUID, body: ExceptionIn, response: Response, actor: Actor = Depends(get_active_actor),
+                      db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
+    """Approve one volunteer for one restricted shift pair on this date. Only the manager of that weekday (the
+    Saturday manager on Saturday). Publishing is never an approval."""
+    from app.scheduling import exceptions
+    e, created = exceptions.approve(db, actor, day_id, body.user_id, body.pair, now)
+    if not created:
+        response.status_code = 200
+    return exceptions.as_dict(e)
+
+
+@manage.post("/exceptions/{exception_id}/revoke")
+def revoke_exception(exception_id: uuid.UUID, actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db),
+                     now: datetime = Depends(now_dep)):
+    from app.scheduling import exceptions
+    return exceptions.as_dict(exceptions.revoke(db, actor, exception_id, now))
+
+
+# ---------- attendance (D-97) ----------
+
+class AttendanceEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: uuid.UUID
+    status: str
+    replaces_user_id: uuid.UUID | None = None
+
+
+class AttendanceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int
+    entries: list[AttendanceEntry] = Field(max_length=200)
+
+
+@manage.get("/attendance/pending")
+def pending_attendance(actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db),
+                       now: datetime = Depends(now_dep)):
+    from app.scheduling import attendance
+    return attendance.pending_for(db, actor, now)
+
+
+@manage.get("/shifts/{shift_id}/attendance")
+def shift_attendance(shift_id: uuid.UUID, actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db),
+                     now: datetime = Depends(now_dep)):
+    from app.scheduling import attendance
+    return attendance.review(db, actor, shift_id, now)
+
+
+@manage.post("/shifts/{shift_id}/attendance")
+def confirm_attendance(shift_id: uuid.UUID, body: AttendanceIn, actor: Actor = Depends(get_active_actor),
+                       db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
+    from app.scheduling import attendance
+    return attendance.confirm(db, actor, shift_id, [e.model_dump() for e in body.entries], body.expected_revision, now)
+
+
+class ParticipationCorrectionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    last_participation: date | None
+    reason: str = Field(max_length=300)
+
+
+@router.post("/people/{user_id}/participation-correction")
+def correct_participation(user_id: uuid.UUID, body: ParticipationCorrectionIn,
+                          actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db),
+                          now: datetime = Depends(now_dep)):
+    from app.access.policies import can_view_profile
+    from app.accounts.models import User
+    from app.scheduling import participation
+    from app.scheduling.pool import people
+    # Home-day managers always see the card (D-98); the explicit check also covers a home day managed temporarily.
+    home = people(db, {user_id})[user_id].home_weekday if db.get(User, user_id) else None
+    if not can_view_profile(db, actor, user_id) and not participation.can_correct(actor, home):
+        raise not_found("profile_not_found", "הפרופיל לא נמצא")
+    return participation.correct(db, actor, user_id, body.last_participation, body.reason, now)

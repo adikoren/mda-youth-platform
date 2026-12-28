@@ -321,7 +321,7 @@ export function JournalPage() {
       <section className="card stack" aria-label="סיכום החניך">
         <strong>{data.trainee.full_name}</strong>
         <div className="row spread">
-          <span><strong>{data.progress.ride_count}</strong> נסיעות{fromDevice ? " (לפי העותק במכשיר)" : ""}</span>
+          <span>מספר מקרים: <strong>{data.progress.ride_count}</strong>{fromDevice ? " (לפי העותק במכשיר)" : ""}</span>
           <span className="muted">תאריך עלייה אחרון: {lastDate}</span>
         </div>
         {creatableShifts.length > 0 && !fromDevice && (addOpen ? (
@@ -736,7 +736,7 @@ function ManagerTools({ j, reload }: { j: Journal; reload: () => void }) {
       <div className="card stack">
         <strong>תיקון התקדמות</strong>
         <div className="row">
-          <label className="field" style={{ flex: 1 }}>שינוי במספר הנסיעות<input type="number" value={delta} onChange={(e) => setDelta(e.target.value)} /></label>
+          <label className="field" style={{ flex: 1 }}>שינוי במספר המקרים<input type="number" value={delta} onChange={(e) => setDelta(e.target.value)} /></label>
           <label className="field" style={{ flex: 1 }}>תאריך עלייה אחרון<input type="date" value={lastDate} onChange={(e) => setLastDate(e.target.value)} /></label>
         </div>
         <label className="field">סיבה<input value={reason} onChange={(e) => setReason(e.target.value)} /></label>
@@ -865,7 +865,7 @@ export function TraineeList({ weekday, back }: { weekday: number | null; back: s
         const body = (
           <>
             <span><strong>{t.full_name}</strong></span>
-            <span className="muted">{t.ride_count} נסיעות · {t.last_ride_date?.split("-").reverse().join(".") ?? "—"}</span>
+            <span className="muted">מספר מקרים: {t.ride_count} · {t.last_ride_date?.split("-").reverse().join(".") ?? "—"}</span>
           </>
         );
         return t.journal_access
