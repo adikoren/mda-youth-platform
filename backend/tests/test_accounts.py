@@ -52,12 +52,17 @@ def test_only_admin_can_approve_and_admin_api_is_hidden(world):
         assert Client(email).get("/api/admin/users").status_code == 404
 
 
-def test_session_survives_closure_and_expires_after_30_idle_days(world, clock):
+def test_session_survives_closure_and_ends_30_days_after_sign_in_even_when_used(world, clock):
+    # Remember Me: at most 30 days from sign-in. Activity refreshes the idle timer but never extends that absolute end.
     c = Client("thu.trainee@x.test")
     clock.set(clock.now() + timedelta(days=29))
-    assert c.get("/api/auth/me").status_code == 200  # meaningful activity refreshes the session
-    clock.set(clock.now() + timedelta(days=29))
-    assert c.get("/api/auth/me").status_code == 200
+    assert c.get("/api/auth/me").status_code == 200  # meaningful activity refreshes the idle timer
+    clock.set(clock.now() + timedelta(days=1, minutes=1))  # 30 days after sign-in
+    assert c.get("/api/auth/me").status_code == 401
+
+
+def test_an_unused_session_expires_after_30_idle_days(world, clock):
+    c = Client("thu.trainee@x.test")
     clock.set(clock.now() + timedelta(days=30, minutes=1))
     assert c.get("/api/auth/me").status_code == 401
 

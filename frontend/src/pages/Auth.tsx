@@ -30,6 +30,7 @@ export function Login() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [googleOn, setGoogleOn] = useState(false);
+  const [remember, setRemember] = useState(true); // "זכור אותי": on by default; the server sets the lifetime
   const googleReason = params.get("google") === "error" ? params.get("reason") ?? "" : "";
 
   useEffect(() => {
@@ -40,7 +41,7 @@ export function Login() {
     e.preventDefault();
     setBusy(true);
     try {
-      await api.post("/api/auth/login", { email, password });
+      await api.post("/api/auth/login", { email, password, remember });
       await refresh();
       nav("/");
     } catch (err) {
@@ -64,10 +65,14 @@ export function Login() {
         </label>
         {error && <div className="error">{error}</div>}
         {googleReason && <div className="error" role="alert">{GOOGLE_REASONS[googleReason] ?? "ההתחברות עם Google נכשלה."}</div>}
+        <label className="remember">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+          זכור אותי
+        </label>
         <button className="btn primary" disabled={busy}>כניסה</button>
         {googleOn && (
           <>
-            <a className="btn block" href="/api/auth/google/start">התחברות עם Google</a>
+            <a className="btn block" href={`/api/auth/google/start?remember=${remember ? 1 : 0}`}>התחברות עם Google</a>
             <div className="muted">חשבון שנרשם עם Google נכנס רק עם Google.</div>
           </>
         )}
