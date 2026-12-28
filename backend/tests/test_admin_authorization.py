@@ -204,7 +204,7 @@ def test_admin_still_cannot_double_book_or_break_trainee_rules(world, db):
     r = assign(admin, slot_b, world.uid("thu_trainee"))  # same person, same shift, second ambulance
     assert r.status_code == 409 and r.json()["code"] == "already_in_shift"
     r = assign(admin, re["slots"][0]["slot_key"], world.uid("thu_trainee"))  # trainee: reinforcement + evening
-    assert r.status_code == 409 and r.json()["code"] == "trainee_reinforcement_evening"
+    assert r.status_code == 409 and r.json()["code"] == "double_shift_needs_approval"
 
 
 def test_admin_still_follows_schedule_and_registration_rules(world, db, clock):

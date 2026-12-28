@@ -102,9 +102,9 @@ def test_republication_creates_new_legitimate_notifications(world, db):
     changed = db.scalars(select(OutboxMessage).where(OutboxMessage.event_type == "schedule_changed")).all()
     assert assigned == first_assigned + 1
     assert [m.recipient_user_id for m in changed] == [world.users["thu_trainee"].id]
-    # The still-waiting evening registrant hears about the change too (decision 2026-10-12).
+    # The still-waiting evening registrant is not affected by this change (D-62, revised 2026-12-05).
     waiting = db.scalars(select(OutboxMessage).where(OutboxMessage.event_type == "schedule_changed_waiting")).all()
-    assert [m.recipient_user_id for m in waiting] == [world.users["thu_mentor"].id]
+    assert waiting == []
 
 
 # ---------- hard blocks and soft warnings ----------
@@ -173,17 +173,18 @@ def test_distinct_users_may_concurrently_overfill_a_slot(world):
     assert results == [201, 201]  # capacity is a warning, not a lock-out
 
 
-def test_trainee_cannot_be_in_reinforcement_and_evening(world):
+def test_nobody_is_in_reinforcement_and_evening_without_approval(world):
     mgr, b = setup_thursday(world)
     reinf, ev = shift(b, "reinforcement"), shift(b, "evening")
     # Evening-available trainee is a reinforcement candidate, derived from availability.
     assert world.uid("thu_trainee") in [p["user_id"] for p in reinf["waiting"]]
     assert assign(mgr, reinf["slots"][0]["slot_key"], world.uid("thu_trainee")).status_code == 201
     r = assign(mgr, ev["slots"][0]["slot_key"], world.uid("thu_trainee"))
-    assert r.status_code == 409 and r.json()["code"] == "trainee_reinforcement_evening"
-    # Non-trainees are not restricted by this rule.
+    assert r.status_code == 409 and r.json()["code"] == "double_shift_needs_approval"
+    # D-91: the rule covers every volunteer, not only trainees.
     assert assign(mgr, reinf["slots"][0]["slot_key"], world.uid("thu_youth")).status_code == 201
-    assert assign(mgr, ev["slots"][0]["slot_key"], world.uid("thu_youth")).status_code == 201
+    r = assign(mgr, ev["slots"][0]["slot_key"], world.uid("thu_youth"))
+    assert r.status_code == 409 and r.json()["code"] == "double_shift_needs_approval"
 
 
 def test_published_rows_are_immutable_in_the_database(world, engine):
