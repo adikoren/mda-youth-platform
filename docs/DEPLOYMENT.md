@@ -309,7 +309,7 @@ The worker (`app.notifications.worker`, service `mda-worker`) opens registration
 | 0001, 0002 | initial schema, password reset, Google identities | production (0002) |
 | 0003 | password_hash nullable, first `sso_signups` table | develop (merged); **not yet** production; disposable e2e database |
 | 0004 | corrective: one draft per Google identity, drops `used_at`, downgrade refused while password-less accounts exist | this release |
-| 0005 | Remember Me: `sessions.remember`, `sessions.expires_at`, `oauth_states.remember` | this release |
+| 0012 | Remember Me: `sessions.remember`, `sessions.expires_at`, `oauth_states.remember` | this release |
 
 Production (`mda-prod`) was checked read-only before this release: revision 0002. Nothing in this release is applied to
 production until the owner approves the deploy.
@@ -318,11 +318,11 @@ production until the owner approves the deploy.
 
 **Deploy (roll forward):**
 1. Back up first: `pg_dump -Fc mda > mda-before-auth-<date>.dump`, stored outside the application folders.
-2. Deploy the code, then `alembic upgrade head` (runs 0003, 0004, 0005 in order, each in one transaction).
+2. Deploy the code, then `alembic upgrade head` (runs every migration after 0004 in order, ending with 0012, each in one transaction).
 3. Restart `mda-api` and `mda-worker`. Check `GET /api/health` and `GET /api/auth/capabilities`.
 
 **Rollback:** do not run a schema downgrade as a routine step.
-- Downgrade of 0005 only drops three columns. Existing sessions fall back to 30 days of inactivity; nothing is
+- Downgrade of 0012 only drops three columns. Existing sessions fall back to 30 days of inactivity; nothing is
   deleted or revoked.
 - Downgrade of 0004 (and anything below it) is refused while any account has no password. The refusal happens before
   anything is changed, and the transaction is rolled back. It is refused on purpose: restoring NOT NULL would mean
