@@ -236,19 +236,21 @@ def test_linked_google_identity_signs_in(world, clock, google_on, monkeypatch, d
 
 
 def test_a_matching_email_alone_never_links_or_signs_in(world, clock, google_on, monkeypatch, db):
-    # A new Google identity with the address of an existing account: no link, no session, no registration draft and
-    # no new registration. The answer says what to do: sign in with the password, then link Google from the profile.
+    # A new Google identity with the address of an existing password account: no link, no session, no registration
+    # draft and no new registration. The person is offered the switch to Google-only sign-in; nothing changes until they
+    # confirm (see test_google_switch.py).
     clock.set(at("2026-10-12", "21:00"))
     fixed_states(monkeypatch, ["S-x", "N-x"])
     Client().get("/api/auth/google/start", follow_redirects=False)
     monkeypatch.setattr(google, "exchange_code", lambda code: "raw")
     monkeypatch.setattr(google, "verify_id_token", lambda raw: claims("999", "thu.youth@x.test", "N-x"))
     r = callback("c2", "S-x")
-    assert "reason=existing_account" in r.headers["location"]
+    assert r.headers["location"].endswith("/switch-google")
+    assert "mda_switch_offer" in r.headers["set-cookie"]
+    assert "mda_session" not in r.headers.get("set-cookie", "")
     assert "/signup/google" not in r.headers["location"]
     assert db.scalar(select(ExternalIdentity.id).where(ExternalIdentity.subject == "999")) is None
     assert db.scalar(select(SsoSignup.id).where(SsoSignup.subject == "999")) is None
-    assert "mda_session" not in r.headers.get("set-cookie", "")
 
 
 def test_an_unknown_google_identity_waits_for_the_weekday_choice(world, clock, google_on, monkeypatch, db):

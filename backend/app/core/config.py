@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     oauth_state_minutes: int = 10
     # A Google registration waits this long for the weekday and phone before it must start again.
     sso_draft_minutes: int = 15
+    switch_offer_minutes: int = 15  # how long a "switch to Google sign-in" offer stays open
 
     @field_validator("database_url", "test_database_url")
     @classmethod

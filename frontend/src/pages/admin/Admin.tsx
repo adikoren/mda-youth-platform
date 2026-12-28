@@ -85,6 +85,7 @@ function Approve({ user, onDone }: { user: AdminUser; onDone: () => void }) {
 function UserCard({ user, onDone }: { user: AdminUser; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
   async function patch(body: Record<string, unknown>) {
     try {
       await api.patch(`/api/admin/users/${user.id}`, body);
@@ -126,6 +127,14 @@ function UserCard({ user, onDone }: { user: AdminUser; onDone: () => void }) {
           <button className="btn small" onClick={() => patch({ status: user.status === "active" ? "inactive" : "active" })}>
             {user.status === "active" ? "השבתת חשבון (ההיסטוריה נשמרת)" : "הפעלה מחדש"}
           </button>
+          <button className="btn small" onClick={async () => {
+            try {
+              await api.post(`/api/admin/users/${user.id}/password-reset`);
+              setErr(null);
+              setSent(true);
+            } catch (e) { setErr(errorText(e)); }
+          }}>שליחת קישור לאיפוס סיסמה</button>
+          {sent && <div className="muted">קישור לאיפוס נשלח לכתובת המייל של המשתמש.</div>}
           {err && <div className="error">{err}</div>}
         </div>
       )}

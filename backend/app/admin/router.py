@@ -7,7 +7,7 @@
 import uuid
 from datetime import date, datetime, time
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -15,12 +15,13 @@ from sqlalchemy.orm import Session
 from app.access import policies
 from app.access.context import Actor
 from app.access.dependencies import get_active_actor, now_dep
+from app.accounts import reset
 from app.accounts import service as accounts
 from app.accounts.models import AuthorityRole, DayMembership, ManagerDayScope, User, VolunteerLevel
 from app.audit.models import AuditEvent
 from app.audit.service import record
 from app.core.db import get_db
-from app.core.errors import forbidden, not_found
+from app.core.errors import conflict, forbidden, not_found
 from app.core.timeutil import WEEKDAY_NAMES_HE
 from app.days import service as days
 from app.days.models import RegistrationTemplate
@@ -275,6 +276,22 @@ class AdminUserIn(BaseModel):
     home_weekday: int | None = Field(default=None, ge=-1, le=6)  # -1 = remove home day
     is_admin: bool | None = None
     is_youth_manager: bool | None = None
+
+
+@admin.post("/users/{user_id}/password-reset", status_code=202)
+def admin_send_password_reset(user_id: uuid.UUID, background: BackgroundTasks, actor: Actor = Depends(require_admin),
+                              db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
+    """Sends the password-reset email to an active account. The only way back to a password for an account that
+    switched to Google-only sign-in (lost Google account). The email goes to the account's own address."""
+    user = accounts.get_user(db, user_id)
+    if user.status != "active":
+        raise conflict("not_active", "אפשר לשלוח איפוס רק לחשבון פעיל")
+    pending = reset.create_admin_reset(db, user, now)
+    record(db, actor_id=actor.user_id, action="password_reset_sent_by_admin", object_type="user", object_id=user.id,
+           now=now)
+    db.commit()
+    background.add_task(reset.deliver, pending)
+    return {"ok": True}
 
 
 @admin.patch("/users/{user_id}")

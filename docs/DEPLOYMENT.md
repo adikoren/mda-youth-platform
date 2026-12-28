@@ -309,7 +309,8 @@ The worker (`app.notifications.worker`, service `mda-worker`) opens registration
 | 0001 | initial schema | production |
 | 0002 | password reset tokens, Google identities, OAuth attempt states | production (current production revision) |
 | 0003 | password_hash nullable, first `sso_signups` table (as merged into develop) | develop; not production; disposable e2e database |
-| 0004 | corrective: one draft per Google identity, drops `used_at`, downgrade refused while password-less accounts exist | this release |
+| 0004 | corrective: one draft per Google identity, drops `used_at`, downgrade refused while password-less accounts exist | previous release |
+| 0005 | switch to Google-only sign-in: `users.password_disabled_at`, table `google_switch_offers`; downgrade refused while password-less accounts exist (checked before any change) | this release |
 
 Production was checked read-only before this release: revision `0002`. Nothing is applied to production until the owner
 approves the deploy. 0003 is never edited again; a database that ran the earlier 0003 is upgraded by 0004, so no
@@ -317,11 +318,12 @@ database has to be recreated.
 
 **Deploy (roll forward):**
 1. Back up first: `pg_dump -Fc mda > mda-before-auth-<date>.dump`, stored outside the application folders.
-2. Deploy the code, then `alembic upgrade head` (runs 0003 and 0004 in order, each in one transaction).
+2. Deploy the code, then `alembic upgrade head` (runs each pending revision in order, each in one transaction).
 3. Restart `mda-api` and `mda-worker`. Check `GET /api/health` and `GET /api/auth/capabilities`.
 
 **Rollback:** do not run a schema downgrade as a routine step.
-- Downgrade of 0004 (and anything below it) is refused while any account has no password. The refusal happens before
+- Downgrade of 0005, 0004 (and anything below them) is refused while any account has no password. For 0005 the check
+  runs before any table is changed, so a refused downgrade leaves the schema as it was. The refusal happens before
   anything is changed, and the transaction is rolled back. It is refused on purpose: restoring NOT NULL would mean
   deleting Google-only accounts or inventing passwords.
 - Application rollback to the previous release is compatible with the new schema for password accounts and for
