@@ -1,6 +1,6 @@
 # Deployment: DigitalOcean Droplet (production)
 
-Status: 2026-12-03. The application runs on an existing DigitalOcean **Droplet** (IP 165.22.16.233, droplet `mda-app-6usd`; the former droplet `mda-prod` at 188.166.161.195 is stopped). Public address: **https://youthrishon.com** (`www` is served by the same site). The old `https://188-166-161-195.sslip.io` address redirects to `https://youthrishon.com` with HTTP 308. Do not provision another server or move providers.
+Status: 2026-12-03. The application runs on an existing DigitalOcean **Droplet** (IP 165.22.16.233, droplet `mda-app-6usd`). Public address: **https://youthrishon.com** (`www` is served by the same site). Do not provision another server or move providers.
 
 This file replaces the earlier App Platform plan (D-87). That plan is in git history on `develop`.
 
@@ -15,7 +15,7 @@ Each item below is marked:
 | Item | Status | Evidence |
 |---|---|---|
 | Public site and HTTPS | Verified | `https://youthrishon.com/api/health` → 200 `{"ok":true}` (2026-12-03) |
-| Old sslip.io address | Verified | `https://188-166-161-195.sslip.io/api/health` → 308, `location: https://youthrishon.com/api/health` |
+| Former sslip.io address | Retired | Redirected to `https://youthrishon.com`; the IP it encoded belongs to the old droplet, which is being deleted |
 | Background worker (`mda-worker`) | Reported | Owner says installed and running. Not checked here; see 4.1. The unit file is not in the repository (see 3). |
 | Google sign-in | Verified off | `/api/auth/capabilities` → `{"google":false}`; `/api/auth/google/start` → 404 |
 | Deployed frontend build | Verified old | Public files have `last-modified: Thu, 29 Oct 2026`. The frontend has not been republished since then. |
@@ -34,7 +34,7 @@ Each item below is marked:
 ### 2.1 Current layout (as documented; confirm with `cat /etc/caddy/Caddyfile`)
 
 ```caddy
-188-166-161-195.sslip.io {
+youthrishon.com {
     redir https://youthrishon.com{uri} 308
 }
 
@@ -184,7 +184,7 @@ Droplet snapshots or backups, if enabled, are visible only in the DigitalOcean p
 
 ```bash
 curl -sS https://youthrishon.com/api/health
-curl -sI https://188-166-161-195.sslip.io/api/health | head -3
+curl -sI https://youthrishon.com/api/health | head -3
 curl -sS https://youthrishon.com/api/auth/capabilities
 curl -sI https://youthrishon.com/ | grep -iE '^(strict-transport|x-content-type|x-frame|referrer-policy|server):'
 curl -sI https://youthrishon.com/sw.js | grep -i '^cache-control'

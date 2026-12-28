@@ -23,7 +23,7 @@ export LC_ALL=C.UTF-8
 MODE="${MODE:-preflight}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP_ROOT=/var/backups/mda
-PUBLIC_URL="https://188-166-161-195.sslip.io"
+PUBLIC_URL="https://youthrishon.com"
 EXPECTED_MIGRATION=0002
 
 say()  { printf '\n== %s\n' "$*"; }
