@@ -71,6 +71,8 @@ class ActivityDay(Base):
     )
     created_at: Mapped[datetime] = tstz()
     row_version: Mapped[int] = mapped_column(Integer, default=1)
+    # Set when the 60-day retention (D-64, D-97) deleted this date's operational rows; the date and shifts stay.
+    retention_purged_at: Mapped[datetime | None] = tstz(nullable=True)
 
 
 class Shift(Base):
@@ -89,3 +91,8 @@ class Shift(Base):
     self_selectable: Mapped[bool] = mapped_column(Boolean)  # volunteers may mark availability
     allows_late_arrival: Mapped[bool] = mapped_column(Boolean)
     baseline_slots: Mapped[int] = mapped_column(SmallInteger)
+    # Attendance (D-97): confirmed by the date's manager after the shift ends. Null = pending (never inferred).
+    # Kept after the schedule purge; the per-person rows (shift_attendance) are not.
+    attendance_confirmed_at: Mapped[datetime | None] = tstz(nullable=True)
+    attendance_confirmed_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    attendance_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
