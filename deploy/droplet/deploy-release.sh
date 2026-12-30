@@ -103,7 +103,8 @@ preflight() {
   # does not exist yet (it arrives with migration 0010 or later), so count every day past the window.
   local purge
   purge="$(as_svc "$PY" -c "import psycopg,os; c=psycopg.connect(os.environ['MDA_DATABASE_URL'].replace('postgresql+psycopg://','postgresql://'),connect_timeout=8); print(c.execute(\"select count(*) from activity_days d where (select max(s.ends_at) from shifts s where s.activity_day_id=d.id) < now() - interval '60 days'\").fetchone()[0])")"
-  if [ "$purge" = 0 ]; then ok "no schedule day is past retention"
+  if [ "$MODE" = backup ]; then warn "retention is not a reason to skip a backup (not checked in backup mode)"
+  elif [ "$purge" = 0 ]; then ok "no schedule day is past retention"
   elif [ "$ALLOW_RETENTION" = 1 ]; then warn "$purge schedule day(s) past retention will be purged (ALLOW_RETENTION=1)"
   else die "$purge schedule day(s) are past the 60-day retention and would be purged on the worker's first pass; ALLOW_RETENTION=1 only if you accept that"
   fi
@@ -124,7 +125,7 @@ check_artifact() {
   ( cd "$(dirname "$ARTIFACT")" && sha256sum -c "$(basename "$ARTIFACT").sha256" >/dev/null ) && ok "artifact checksum matches" \
     || die "artifact checksum does not match"
   RELDIR="$(mktemp -d /var/tmp/mda-release-XXXXXX)"
-  tar -xzf "$ARTIFACT" -C "$RELDIR"
+  tar --warning=no-unknown-keyword -xzf "$ARTIFACT" -C "$RELDIR"
   [ -f "$RELDIR/RELEASE" ] && [ -d "$RELDIR/app" ] && [ -d "$RELDIR/migrations" ] && [ -f "$RELDIR/web/index.html" ] \
     || die "artifact is missing RELEASE, app/, migrations/ or web/index.html"
   TARGET_MIGRATION="$(sed -n 's/^TARGET_MIGRATION=//p' "$RELDIR/RELEASE")"
@@ -133,6 +134,7 @@ check_artifact() {
 
 # ---------------------------------------------------------------- backup
 make_backup() {
+  umask 077   # every backup file is root-only: the dump holds all personal data
   BKDIR="$BACKUP_ROOT/predeploy-$STAMP"
   install -d -m 700 "$BACKUP_ROOT" "$BKDIR"
   say "Backup to $BKDIR"
@@ -222,6 +224,7 @@ case "$MODE" in
     mv "$CODE_DIR/migrations" "$CODE_DIR/migrations.failed-$STAMP" 2>/dev/null || true
     tar -C "$CODE_DIR" -xzf "$BACKUP/code.tgz"
     if [ -f "$BACKUP/web.tgz" ]; then mv "$WEB_DIR" "$WEB_DIR.failed-$STAMP" 2>/dev/null || true; tar -C "$CODE_DIR" -xzf "$BACKUP/web.tgz"; fi
+    rm -f "$CODE_DIR/RELEASE"
     ok "code and web restored from backup; database NOT touched (old code may not fully fit the newer schema)"
     systemctl start mda-api; require_api_healthy "after rollback"
     [ "$(cat "$BACKUP/worker-state" 2>/dev/null)" = active ] && systemctl start mda-worker
@@ -232,7 +235,18 @@ case "$MODE" in
     [ -n "${BACKUP:-}" ] && [ -f "$BACKUP/db.dump" ] || die "BACKUP=<predeploy dir> with db.dump is required"
     ( cd "$BACKUP" && sha256sum -c SHA256SUMS >/dev/null ) || die "backup checksums do not match"
     systemctl stop mda-worker mda-api
-    as_svc sh -c 'pg_restore --clean --if-exists --no-owner --no-privileges -d "$(printf %s "$MDA_DATABASE_URL" | sed "s#^postgresql+psycopg://#postgresql://#")"' < "$BACKUP/db.dump" && ok "database restored from $BACKUP"
+    # --clean cannot drop tables that later migrations' foreign keys point at, so it leaves a half-restored database.
+    # Clear the whole schema, restore into the empty schema, stop at the first error, then compare row counts.
+    as_svc sh -c 'psql "$(printf %s "$MDA_DATABASE_URL" | sed "s#^postgresql+psycopg://#postgresql://#")" -v ON_ERROR_STOP=1 -q -c "DROP SCHEMA public CASCADE" -c "CREATE SCHEMA public"' \
+      || die "could not clear the database schema; nothing was restored"
+    as_svc sh -c 'pg_restore --exit-on-error --no-owner --no-privileges -d "$(printf %s "$MDA_DATABASE_URL" | sed "s#^postgresql+psycopg://#postgresql://#")"' < "$BACKUP/db.dump" \
+      || die "database restore failed; run this mode again from the same backup before starting the services"
+    ok "database restored from $BACKUP"
+    as_svc "$PY" -c "import psycopg,os; c=psycopg.connect(os.environ['MDA_DATABASE_URL'].replace('postgresql+psycopg://','postgresql://'))
+for t in ['users','activity_days','shifts','assignments','schedule_versions','assignment_cancellations','boarding_entries','audit_events']:
+    print(t, c.execute(f'select count(*) from {t}').fetchone()[0])" > "$BACKUP/restored-counts.txt"
+    diff -u "$BACKUP/row-counts.txt" "$BACKUP/restored-counts.txt" >/dev/null && ok "row counts match the backup" \
+      || die "row counts after restore differ from the backup (see $BACKUP/row-counts.txt and restored-counts.txt)"
     systemctl start mda-api; require_api_healthy "after database restore"
     systemctl start mda-worker
     say "DATABASE RESTORED. Check the schema revision matches the code you run."

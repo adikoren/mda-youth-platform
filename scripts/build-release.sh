@@ -25,7 +25,8 @@ TARGET="$(ls "$WORK/stage/migrations/versions" | grep -oE '^[0-9]{4}' | sort | t
 } > "$WORK/stage/RELEASE"
 
 NAME="mda-release-$SHORT.tar.gz"
-tar -C "$WORK/stage" -czf "$OUT/$NAME" .
+xattr -cr "$WORK/stage" 2>/dev/null || true
+COPYFILE_DISABLE=1 tar -C "$WORK/stage" --no-xattrs --no-mac-metadata -czf "$OUT/$NAME" .
 ( cd "$OUT" && shasum -a 256 "$NAME" > "$NAME.sha256" )
 echo "built $OUT/$NAME (target migration $TARGET)"
 cat "$OUT/$NAME.sha256"
