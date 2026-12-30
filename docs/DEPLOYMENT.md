@@ -1,6 +1,6 @@
 # Deployment: DigitalOcean Droplet (production)
 
-Status: 2026-12-03. The application runs on an existing DigitalOcean **Droplet** (IP 165.22.16.233, droplet `mda-app-6usd`). Public address: **https://youthrishon.com** (`www` is served by the same site). Do not provision another server or move providers.
+Status: 2026-12-30. The application runs on the DigitalOcean **Droplet** `mda-app-6usd` (IP 165.22.16.233). The database is on **Aiven PostgreSQL** since 2026-12-28 (D-105); production schema is alembic 0004 (cutover); `main` has migrations up to 0012, not yet deployed. Public address: **https://youthrishon.com** (`www` is served by the same site). Do not provision another server or change providers without a new decision.
 
 This file replaces the earlier App Platform plan (D-87). That plan is in git history on `develop`.
 
