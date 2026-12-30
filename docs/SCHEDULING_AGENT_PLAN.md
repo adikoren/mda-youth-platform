@@ -198,7 +198,7 @@ anonymization: free text written by managers can still identify people.
 - Local databases still at old ids of other lines (`mda_test`, `mda_e2e` at Remember Me's 0005, `mda_compat_test` at 0004) are
   not touched; `mda_agent2_test` was at this branch's old "0008" and must be recreated, never stamped.
 - Re-check production before a release:
-  `ssh root@188.166.161.195 'ls /opt/mda/migrations/versions; sudo -u postgres env PGOPTIONS="-c default_transaction_read_only=on" psql -X -d mda -Atc "select version_num from alembic_version"'`
+  `ssh root@165.22.16.233 'ls /opt/mda/migrations/versions; sudo -u postgres env PGOPTIONS="-c default_transaction_read_only=on" psql -X -d mda -Atc "select version_num from alembic_version"'`
 
 ## Personal data locations for the planned account erasure (new or changed on this branch)
 

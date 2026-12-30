@@ -6,7 +6,7 @@
 
 Hebrew-only, RTL, mobile-first web app. FastAPI + synchronous SQLAlchemy 2 + PostgreSQL + Alembic, React/TypeScript (Vite), with a PostgreSQL outbox and a Python worker. Modular monolith.
 
-**Deployment:** runs on a DigitalOcean Droplet at https://188-166-161-195.sslip.io (Caddy + systemd `mda-api`; the worker service is installed with `deploy/droplet/install-worker.sh`). See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the status and the open checklist; `.do/app.yaml` is an unused earlier plan.
+**Deployment:** runs on a DigitalOcean Droplet (IP 165.22.16.233) at https://youthrishon.com (Caddy + systemd `mda-api`; the worker service is installed with `deploy/droplet/install-worker.sh`). See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the status and the open checklist; `.do/app.yaml` is an unused earlier plan.
 
 **Read first:** [`DESIGN_REVIEW.md`](DESIGN_REVIEW.md) (approved design, 2026-10-12), [`CLAUDE_START.md`](CLAUDE_START.md) and [`docs/DECISIONS.md`](docs/DECISIONS.md) (implementation decisions). The older handoff files (`PRODUCT_REQUIREMENTS.md`, `ARCHITECTURE.md`, …) remain for background; the revised design wins where they conflict.
 

@@ -7,9 +7,9 @@
 # virtualenv and environment file (/etc/mda/env), so nothing new has to be configured.
 #
 # Run from your Mac, in the project folder, AFTER the new code (with app/days/auto_open.py) is deployed:
-#   ssh root@188.166.161.195 'bash -s' < deploy/droplet/install-worker.sh
+#   ssh root@165.22.16.233 'bash -s' < deploy/droplet/install-worker.sh
 # Re-running is safe. An existing mda-worker unit is left untouched unless you pass FORCE=1:
-#   ssh root@188.166.161.195 'FORCE=1 bash -s' < deploy/droplet/install-worker.sh
+#   ssh root@165.22.16.233 'FORCE=1 bash -s' < deploy/droplet/install-worker.sh
 set -euo pipefail
 
 UNIT=/etc/systemd/system/mda-worker.service
