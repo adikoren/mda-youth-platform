@@ -1,33 +1,55 @@
 # Deployment: DigitalOcean Droplet (production)
 
-Status: 2026-12-30. The application runs on the DigitalOcean **Droplet** `mda-app-6usd` (IP 165.22.16.233). The database is on **Aiven PostgreSQL** since 2026-12-28 (D-105); production schema is alembic 0004 (cutover); `main` has migrations up to 0012, not yet deployed. Public address: **https://youthrishon.com** (`www` is served by the same site). Do not provision another server or change providers without a new decision.
+Status: 2026-12-31. The application runs on the DigitalOcean **Droplet** `mda-app-6usd` (IP 165.22.16.233). The database is on **Aiven PostgreSQL** since 2026-12-28 (D-105). Public address: **https://youthrishon.com** (`www` is served by the same site). Do not provision another server or change providers without a new decision.
+
+> **Do not release `main` to this database yet.** Production does not run `main`. Since 2026-12-31 08:55 UTC it runs commit `d47ee0b` (branch `feature/remove-private-summaries`, remove private summaries), which is `develop` at `266e8fb` plus one commit and is not in `main`. Its migration `0005_drop_personal_notes` uses the same revision id as `main`'s `0005_volunteer_participation`. The database records `0005`, so Alembic run from `main` would treat `main`'s 0005 as already applied and skip it: the `volunteer_participation` table would never be created. `main` also still has the private-summary code, whose table has been dropped. The two histories have to be reconciled first, by an owner decision.
 
 This file replaces the earlier App Platform plan (D-87). That plan is in git history on `develop`.
 
-Each item below is marked:
-- **Verified**: checked by a command or public request, with the date.
-- **Reported**: stated by the owner; not yet checked here. Section 4 has the commands that check it.
-- **Open**: known to be missing or wrong.
-- **Unknown**: not checked yet.
+Each status is one of:
+- **Verified**: checked on the date given, by a command, a public request or the provider's API.
+- **Open**: checked on the date given, and found missing or wrong.
+- **Unknown**: not checked, or cannot be checked with the access used here.
+
+This repository is public, so host hardening details (SSH settings, patch level, locations of data copies) are not recorded here. Read them on the server with section 4.
 
 ## 1. Current state
 
+State of production at 2026-12-31, after the 08:55 UTC release.
+
 | Item | Status | Evidence |
 |---|---|---|
-| Public site and HTTPS | Verified | `https://youthrishon.com/api/health` → 200 `{"ok":true}` (2026-12-03) |
-| sslip.io address | Verified | The server also answers on `165-22-16-233.sslip.io` (Caddyfile, 2026-12-31). The old `188-166-161-195.sslip.io` points at the former Droplet and is not used. |
-| Background worker (`mda-worker`) | Reported | Owner says installed and running. Not checked here; see 4.1. The unit file is not in the repository (see 3). |
-| Google sign-in | Verified off | `/api/auth/capabilities` → `{"google":false}`; `/api/auth/google/start` → 404 |
-| Deployed frontend build | Verified old | Public files have `last-modified: Thu, 29 Oct 2026`. The frontend has not been republished since then. |
-| Deployed API code | Unknown | Check with 4.3. The Resend code is not on the server and exists only on the feature branch. |
-| Email provider | Resend, the only provider | Not yet on the server; mode not yet checked (4.5). Mailjet, Brevo and Gmail sending are removed from the code. |
-| Resend sending domain | Reported | Owner says `youthrishon.com` is verified in Resend. |
-| Security headers | Open | Verified absent on `https://youthrishon.com/`: no `Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`. `server: Caddy` is exposed. |
-| `sw.js` cache header | Open | Verified: no `Cache-Control`. |
-| `manifest.webmanifest` type | Open | Verified: no `Content-Type` header at all (an earlier note said `text/plain`; that was wrong). |
-| Database backups | Unknown / open | No backup job in the repository. Check with 4.8. |
-| Monitoring and alerts | Open | No uptime check or worker alert is documented. |
-| Firewall, SSH, NTP, updates | Unknown | Check with 4.7. |
+| Public site and HTTPS | Verified 2026-12-31 | `/api/health` → 200 `{"ok":true}` on `youthrishon.com`, `www` and `165-22-16-233.sslip.io`. HTTP answers 308 to HTTPS. |
+| Host | Verified 2026-12-31 | `mda-app-6usd`, `s-1vcpu-1gb`, Frankfurt, Ubuntu 24.04.5. No swap. Disk 14% used. |
+| Old Droplet `mda-prod` (188.166.161.195) | Open 2026-12-31 | D-105 calls it stopped, but DigitalOcean reports it `active`, and it answers with a redirect to `youthrishon.com`. |
+| `mda-api`, `mda-worker`, `caddy` | Verified 2026-12-31 | All active and enabled. 29 worker passes in 15 minutes, no API error lines in 24 hours. |
+| Deployed API code | Verified 2026-12-31 | `app/`, `migrations/`, `alembic.ini` and `requirements.txt` in `/opt/mda` match `d47ee0b` by SHA-256 (command in 4.3). |
+| Deployed frontend build | Verified 2026-12-31 | `/opt/mda/web` matches a build of `d47ee0b` file for file, apart from the macOS files in the next row. Published 08:54 UTC. |
+| macOS `._*` files in the web root | Open 2026-12-31 | Copied with the build and publicly served (`/._index.html` → 200). `scripts/build-release.sh` leaves them out. |
+| `main` compared with production | Open 2026-12-31 | `main` has migrations up to 0012 and none of them after 0004 is applied. See the warning above. |
+| Database | Verified 2026-12-31 | Aiven, PostgreSQL 18.7, alembic `0005` (`drop_personal_notes`). No `personal_notes` table. An active admin exists. No local PostgreSQL is running. |
+| Release marker | Open 2026-12-31 | No `/opt/mda/RELEASE`: the release script (section 6) has not been used on this server. |
+| Email provider | Verified 2026-12-31 | `MDA_EMAIL_MODE=resend`, API key and sender address are set, and the Resend code is deployed. |
+| Resend sending domain | Verified 2026-12-31 | Resend reports `youthrishon.com` verified, sending enabled. |
+| Password-reset email from this server | Unknown | Resend shows reset emails delivered on 2026-12-04 and 2026-12-05, before the move, and no email since. |
+| Google sign-in | Verified 2026-12-31 (on) | `/api/auth/capabilities` → `{"google":true}`; `/api/auth/google/start` → 302. Client id and secret are set. |
+| A complete Google sign-in | Unknown | Not tried. |
+| Scheduling notifications | Verified 2026-12-31 (not sent) | `MDA_PUSH_CHANNEL` is not set; all 110 outbox rows are `simulated`. |
+| Security headers | Open 2026-12-31 | Absent on `https://youthrishon.com/`: `Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`. `server: Caddy` is exposed. |
+| `sw.js` cache header | Open 2026-12-31 | No `Cache-Control`. |
+| `manifest.webmanifest` type | Open 2026-12-31 | No `Content-Type` header. |
+| Database dump from before the 2026-12-31 release | Verified 2026-12-31 (exists) | On the Droplet, readable by root only. It includes the dropped table. |
+| Restoring that dump | Unknown | Not restore-tested here. |
+| Scheduled database backups | Open 2026-12-31 | No cron job or timer dumps the database. |
+| Aiven's own backups | Unknown | Needs the Aiven console. |
+| Droplet backups and snapshots | Open 2026-12-31 | DigitalOcean reports none, and no backup window. |
+| Monitoring and alerts | Open 2026-12-31 | DigitalOcean has no uptime check, alert rule or notification channel. |
+| External monitoring elsewhere | Unknown | Not checked. |
+| Firewall | Verified 2026-12-31 | DigitalOcean firewall `mda-app-web`: inbound 22, 80 and 443 from anywhere. `ufw` is inactive. The API listens on 127.0.0.1 only. |
+| SSH settings | Verified 2026-12-31 | Password login is off. Other settings: 4.7. |
+| Time and updates | Verified 2026-12-31 | NTP synchronised. `unattended-upgrades` active. |
+| Pending updates | Open 2026-12-31 | See 4.7. |
+| `/etc/mda/env` | Verified 2026-12-31 | Mode 640, `root:mda`. |
 
 ## 2. Caddy
 
@@ -94,19 +116,32 @@ caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
 
 Then re-check the headers with the public command in 4.9.
 
-## 3. Worker and repository gaps
+## 3. Scripts in the repository
 
-- **The worker is referenced but not in the repository.** An earlier version of this file pointed to `deploy/droplet/install-worker.sh`. That path does not exist in the repository, and there is no `deploy/` directory. The only record of the installed unit is on the server. Capture it with `systemctl cat mda-worker` (4.1) and commit it, without secrets, so the server can be rebuilt.
-- **The audit script is referenced but not in the repository.** `scripts/droplet-audit.sh` does not exist. The commands in section 4 replace it.
+All of these are on `main` (checked 2026-12-31).
 
-## 4. Read-only verification (run and paste results back before changing anything)
+| Script | What it does | Limits |
+|---|---|---|
+| `scripts/build-release.sh` | Builds one commit (backend, migrations, frontend) into a `.tar.gz` with a checksum. Runs on the Mac. | Needs Node and npm. |
+| `deploy/droplet/deploy-release.sh` | Preflight, backup, deploy and rollback on the Droplet (section 6). | Stops at preflight today: the database is at `0005` and it expects `0004`. |
+| `deploy/droplet/install-worker.sh` | Creates the `mda-worker` unit from the `mda-api` unit. | Leaves an existing unit alone unless `FORCE=1`. |
+| `deploy/droplet/deploy-auto-open.sh` | The 2026-11-28 release script. | Obsolete; see the note in that release's section. |
+| `scripts/droplet-audit.sh` | Read-only server check. | Its database section reads a local PostgreSQL, so it prints nothing now that the database is on Aiven. Use 4.4. |
 
-Nothing below modifies the server. Run section 4.1 to 4.9 as root over SSH, for example `ssh root@165.22.16.233`. Paste the output, but **remove any secret before sharing**. The commands print names and modes, never values.
+The installed `mda-worker` unit (read 2026-12-31) has the same user, directory, environment file and command that `install-worker.sh` would write. It lacks that script's header comment and `After=postgresql.service`.
+
+## 4. Read-only verification
+
+Nothing below modifies the server. Commands run as root on the Droplet (`ssh root@165.22.16.233`) unless marked otherwise. They do not print secret values; still check the output before sharing it. `scripts/droplet-audit.sh` covers most of them in one run, from the Mac:
+
+```bash
+ssh root@165.22.16.233 'bash -s' < scripts/droplet-audit.sh > droplet-audit.txt
+```
 
 ### 4.1 Services and the worker
 
 ```bash
-systemctl is-active mda-api mda-worker caddy postgresql
+systemctl is-active mda-api mda-worker caddy
 systemctl status mda-worker --no-pager | head -15
 journalctl -u mda-worker --since "10 min ago" --no-pager | grep -c 'pass:'   # about 20 expected (one about every 30 s)
 journalctl -u mda-worker -n 5 --no-pager
@@ -120,25 +155,39 @@ systemctl cat mda-api --no-pager
 systemctl show mda-api -p WorkingDirectory -p ExecStart -p User --no-pager
 ```
 
-### 4.3 Deployed code
+### 4.3 Deployed code (on the Mac, in the project folder)
+
+`/opt/mda` is not a git checkout, so compare file checksums with a commit. Set `C` to the commit to compare with:
 
 ```bash
-WD=$(systemctl show mda-api -p WorkingDirectory --value)
-echo "$WD"
-git -C "$WD" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "not a git checkout"
-git -C "$WD" log --oneline -3 2>/dev/null
-git -C "$WD" status --short 2>/dev/null | head -20
+C=d47ee0b
+tmp=$(mktemp -d) && git archive "$C" backend | tar -x -C "$tmp"
+diff <(ssh root@165.22.16.233 'cd /opt/mda && find app migrations alembic.ini requirements.txt -type f ! -path "*__pycache__*" -exec sha256sum {} + | LC_ALL=C sort -k2' | awk '{print $1,$2}') \
+     <(cd "$tmp/backend" && find app migrations alembic.ini requirements.txt -type f -exec shasum -a 256 {} + | LC_ALL=C sort -k2 | awk '{print $1,$2}') && echo "server matches $C"
 ```
 
-### 4.4 Database migration version
+### 4.4 Database revision and admins
+
+The database is on Aiven. This connects as the service user, in a read-only transaction:
 
 ```bash
-grep -E '^MDA_DATABASE_URL=' /etc/mda/env | sed -E 's#(://)[^@]*@#\1***@#'   # shows the database name, not the password
-sudo -u postgres psql -d <database name from above> -Atc "select version_num from alembic_version"
-ss -ltnp | grep -E ':(5432|8000)\b'     # PostgreSQL and uvicorn should be on 127.0.0.1 only
+bash <<'OUTER'
+export PYTHONDONTWRITEBYTECODE=1
+export MDA_DATABASE_URL="$(sed -n 's/^MDA_DATABASE_URL=//p' /etc/mda/env | sed "s/^[\"']//; s/[\"']$//")"
+cd /opt/mda && runuser -u mda -- env HOME="$(getent passwd mda | cut -d: -f6)" venv/bin/python - <<'PY'
+import os, psycopg
+url = os.environ["MDA_DATABASE_URL"].replace("postgresql+psycopg://", "postgresql://")
+try:
+    c = psycopg.connect(url, connect_timeout=10, options="-c default_transaction_read_only=on")
+    print("PostgreSQL", c.info.server_version // 10000, "| alembic", c.execute("select version_num from alembic_version").fetchone()[0])
+    print("active admins:", c.execute("select count(distinct r.user_id) from authority_roles r join users u on u.id = r.user_id where r.role = 'admin' and r.valid_to is null and u.status = 'active'").fetchone()[0])
+except Exception as e:
+    print("check failed:", type(e).__name__)  # the message is not printed: it can contain connection details
+PY
+OUTER
 ```
 
-### 4.5 Environment: names and mode only
+### 4.5 Environment: names and non-secret settings
 
 ```bash
 awk -F= '/^[A-Z_]+=/{print $1}' /etc/mda/env | sort          # names only
@@ -165,16 +214,18 @@ timedatectl show -p NTPSynchronized --value
 [ -f /var/run/reboot-required ] && cat /var/run/reboot-required || echo "no reboot pending"
 ```
 
+The DigitalOcean cloud firewall is not visible from inside the Droplet. Check it in the DigitalOcean panel.
+
 ### 4.8 Backups and scheduled jobs
 
 ```bash
 systemctl list-timers --all --no-pager
 crontab -l 2>/dev/null; ls /etc/cron.d /etc/cron.daily 2>/dev/null
-ls -la /var/backups 2>/dev/null | head
+ls -la /var/backups /var/backups/mda 2>/dev/null
 df -h / && free -m && uptime
 ```
 
-Droplet snapshots or backups, if enabled, are visible only in the DigitalOcean panel. Check them there.
+Droplet snapshots and backups are visible only in the DigitalOcean panel, and database backups of the Aiven service only in the Aiven console.
 
 ### 4.9 Public checks (any machine)
 
@@ -190,24 +241,28 @@ curl -sI https://youthrishon.com/sw.js | grep -i '^cache-control'
 
 Update this list from the section 4 output, not from older documents.
 
-1. **Worker running.** Reported. Verify with 4.1. Then capture the unit file into the repository.
-2. **Current code on the server.** Open. Compare 4.3 with the commit to be released. The Resend work is on `feature/password-reset-resend` and must be merged and released first.
-3. **Email mode `resend` on the server.** Open. Check with 4.5. Then follow [AUTH_SETUP.md](AUTH_SETUP.md) section 1.5.
-4. **One real reset email.** Open. Only after step 3. Send to the owner's own address and check the inbox and spam folder.
-5. **Security headers and `Server` header.** Open. Apply section 2.2 to the `youthrishon.com` block after review.
-6. **`sw.js` no-cache and manifest type.** Open. Same change as 5.
-7. **Database backups.** Unknown. Decide the destination (DigitalOcean backups, a nightly `pg_dump` to Spaces, or both). Restore once before real data. A whole-disk snapshot of a running PostgreSQL is not a substitute for a database dump.
-8. **Monitoring.** Open. An uptime check on `https://youthrishon.com/api/health`, and an alert when the worker stops passing.
-9. **Firewall, SSH, updates, NTP.** Unknown. Check with 4.7.
-10. **Google sign-in.** Deferred. Not a priority. See AUTH_SETUP.md section 2.
-11. **Phone notifications for scheduling events.** Not built. Application work, not server work.
-12. **Data.** Unknown. Before real users: confirm that demo data has been removed and that an admin exists (`bootstrap-admin`).
+1. **Reconcile `main` with production.** Open (2026-12-31). Bring the private-summaries removal into `main` and settle the two `0005` migrations. Whatever is chosen has to work on a database that already records `0005`, has no `personal_notes` table and has no `volunteer_participation` table. The label D-104 is also used twice: `docs/DECISIONS.md` gives it to the OpenRouter testing model.
+2. **Worker running.** Verified 2026-12-31.
+3. **Current `main` on the server.** Open (2026-12-31). Blocked by item 1.
+4. **Email mode `resend` on the server.** Verified 2026-12-31.
+5. **One real reset email from this server.** Unknown. Follow 8.2, sending to the owner's own address.
+6. **Security headers and `Server` header.** Open (2026-12-31). Apply section 2.2 after review.
+7. **`sw.js` no-cache and manifest type.** Open (2026-12-31). Same change as 6.
+8. **Scheduled database backups.** Open (2026-12-31). Decide the destination (Aiven's backups, a nightly `pg_dump` to Spaces, or both).
+9. **Restore test of a backup.** Unknown. Do one before real data.
+10. **Monitoring.** Open (2026-12-31). An uptime check on `https://youthrishon.com/api/health`, and an alert when the worker stops passing.
+11. **Firewall, SSH, updates, NTP.** Verified 2026-12-31. Applying the pending updates is Open (2026-12-31).
+12. **Google sign-in.** Verified 2026-12-31 (on). A complete sign-in is Unknown.
+13. **Phone notifications for scheduling events.** Open (2026-12-31). Not configured; application work, not server work.
+14. **Demo data removed.** Unknown. An active admin exists (verified 2026-12-31).
+15. **Old Droplet.** Open (2026-12-31). Still powered on; destroying it needs the owner's approval (D-105).
+16. **macOS `._*` files in `/opt/mda/web`.** Open (2026-12-31).
 
 ## Release 2026-11-28: automatic date opening (D-85) and Saturday morning (D-86)
 
-> **Not deployable as written.** This section and `deploy/droplet/deploy-auto-open.sh` are built from commit `903d603` plus the auto-open change, and the script refuses to overwrite files that differ from that base. `main` has moved well past it (Resend email, scheduling agent, Google sign-up, Remember Me, card notes), so a run against the current server would be refused by the checksum check or, if the check were bypassed, would replace newer code. Do not run any mode against production until the script is rebuilt from current `main` with fresh checksums and tested on a copy of the server.
+> **Historical. Do not run it against production.** Automatic opening is already on the server (`app/days/auto_open.py` is deployed and the worker runs; verified 2026-12-31). The script expects migration `0002` and files built from commit `903d603`, so it does not fit the current server. Releases now follow section 6.
 
-The script runs on the Droplet as root and embeds the three changed backend files and `install-worker.sh`. The steps below describe what it does when it is rebuilt.
+The script runs on the Droplet as root and embeds the three changed backend files and `install-worker.sh`. The steps below describe what it did.
 
 ```bash
 # On the Mac, in the project folder:
@@ -284,15 +339,41 @@ The database is not touched; dates that were created automatically, and template
 
 ## 6. Releasing new code
 
-How code reaches the Droplet is not recorded in the repository. Use the same order whatever the method:
+> **Blocked (2026-12-31)** until checklist item 1 is done. Preflight stops with `migration revision is 0005, expected 0004`, which is correct. Do not set `EXPECTED_MIGRATION=0005` for an artifact built from `main`.
 
-1. Commit and push.
-2. Update the code on the server.
-3. Install backend dependencies in the same virtualenv (`requirements.txt`).
-4. Run `alembic upgrade head` from the backend directory with `/etc/mda/env` loaded.
-5. Build the frontend (`npm ci && npm run build`) and place `dist/` where Caddy serves it.
-6. `systemctl restart mda-api mda-worker`.
-7. Check `/api/health`, then the worker log (a `pass:` line).
+A release is one commit, built on the Mac and installed by `deploy/droplet/deploy-release.sh`. Production changes need the owner's approval.
+
+```bash
+bash scripts/build-release.sh <commit>
+```
+
+```bash
+ssh root@165.22.16.233 'mkdir -p /root/releases'
+```
+
+```bash
+scp release-out/mda-release-<sha>.tar.gz release-out/mda-release-<sha>.tar.gz.sha256 root@165.22.16.233:/root/releases/
+```
+
+```bash
+ssh root@165.22.16.233 'MODE=preflight ARTIFACT=/root/releases/mda-release-<sha>.tar.gz bash -s' < deploy/droplet/deploy-release.sh
+```
+
+```bash
+ssh root@165.22.16.233 'MODE=deploy ARTIFACT=/root/releases/mda-release-<sha>.tar.gz bash -s' < deploy/droplet/deploy-release.sh
+```
+
+| Mode | Effect |
+|---|---|
+| `preflight` (default) | Read-only: services, migration revision, `pg_dump` version, retention, disk, artifact checksum. |
+| `backup` | Verified database dump plus copies of code, web, env file, Caddyfile and units, in `/var/backups/mda/predeploy-<stamp>/`. |
+| `deploy` | Preflight and backup, then stops the services, installs requirements, swaps code, runs `alembic upgrade head`, swaps the web build, starts and checks. There is downtime. |
+| `rollback` | `BACKUP=<dir>`: code and web back to the backup. The database is not touched. |
+| `rollback-db` | `BACKUP=<dir> CONFIRM=restore-db`: restores the database. Everything written since the backup is lost. |
+
+`EXPECTED_MIGRATION` must be the revision the database is at before the release. Change it only after checking by hand (4.4).
+
+The 2026-12-31 release was not made with these scripts: there is no `/opt/mda/RELEASE`, `/var/backups/mda` or `/root/releases`. It left a database dump and the previous folders beside the new ones (`app.pre-d104-*`, `migrations.pre-d104-*`, `web.pre-d104-*`, `web.replaced-*`). Its steps are not recorded in the repository.
 
 Publication of schedules stays manual. Nothing here publishes anything.
 
@@ -303,36 +384,13 @@ Publication of schedules stays manual. Nothing here publishes anything.
 - **Server time** must be NTP-synchronised. Opening times are computed in Asia/Jerusalem from UTC.
 - **Secrets** live only in `/etc/mda/env` and key files on the server. Never in Git or chat.
 
-## 8. Release: password reset through Resend
+## 8. Password reset through Resend
 
-Scope: the feature branch `feature/password-reset-resend` only. It removes every other email provider, keeps Google sign-in and local capture testing, and adds nothing to the database (no migration). Nothing here is merged or deployed until the owner approves each step.
+Merged into `main` and deployed (verified 2026-12-31). Resend is the only email provider, and no Mailjet, Gmail or Brevo variable is in `/etc/mda/env`.
 
-### 8.1 Before merging
+### 8.1 Production environment (`/etc/mda/env`)
 
-1. Review the change: `git diff develop..feature/password-reset-resend`.
-2. Run the backend suite against a local `*_test` database:
-
-   ```bash
-   cd backend
-   MDA_TEST_DATABASE_URL=postgresql+psycopg://<user>@localhost:5432/mda_test python -m pytest -q
-   ```
-
-3. Run the password-reset e2e test on the disposable stack (capture mode, nothing sent):
-
-   ```bash
-   scripts/e2e-stack.sh up
-   # then, from frontend/: npx playwright test e2e/password-reset.spec.ts
-   scripts/e2e-stack.sh down
-   ```
-
-4. **Merge path (owner approves each step).** Workflow: `feature/password-reset-resend` → `develop` → `main`. Never skip `develop`.
-   - Step 1, feature → `develop`: the trial merge is clean.
-   - Step 2, `develop` → `main`: six files conflict, because `main` carries the Brevo password-reset commit `6ccdddc` (PR #5). Resolve each conflict by taking the `develop` side: `backend/app/accounts/mailer.py`, `backend/app/core/config.py`, `backend/requirements.txt`, `backend/tests/test_password_reset_google.py`, `docs/AUTH_SETUP.md`, `docs/DECISIONS.md`. The result has no Brevo code or env vars, and `main` gets `httpx` and `google-auth` back in its dependencies (`main` currently lacks `httpx` in `requirements.txt`).
-   - Before merging step 2, check: `git grep -i brevo` must show only the historical D-84 line in `docs/DECISIONS.md`.
-
-### 8.2 Production environment (`/etc/mda/env`)
-
-Set, with values entered by the owner on the server (never in chat or Git):
+Values are entered by the owner on the server, never in chat or Git:
 
 ```
 MDA_EMAIL_MODE=resend
@@ -342,17 +400,7 @@ MDA_PUBLIC_BASE_URL=https://youthrishon.com
 MDA_COOKIE_SECURE=true
 ```
 
-Remove if present: `MDA_MAILJET_API_KEY`, `MDA_MAILJET_API_SECRET`, `MDA_GMAIL_CLIENT_ID`, `MDA_GMAIL_CLIENT_SECRET`, `MDA_GMAIL_REFRESH_TOKEN`, and any `BREVO_*` / `MDA_BREVO_*` line. Keep `MDA_GOOGLE_*` only if Google sign-in is enabled.
-
-### 8.3 Deploy (after approval)
-
-1. Back up `/etc/mda/env` (AUTH_SETUP.md 1.4, step 1).
-2. Update the code on the server, following section 6 (commit, update, `pip install -r requirements.txt`, `alembic upgrade head` which is a no-op for this change, `npm ci && npm run build`).
-3. Set the environment as in 8.2.
-4. `systemctl restart mda-api && systemctl is-active mda-api`.
-5. `curl -sS https://youthrishon.com/api/health` → `{"ok":true}`.
-
-### 8.4 End-to-end test (owner, after deployment)
+### 8.2 End-to-end test (owner). Not yet done from this server
 
 1. Open `https://youthrishon.com/login`, choose "שכחתי סיסמה", enter the owner's registered address. The screen shows the neutral message.
 2. Within a few minutes, the email arrives from `notifications@youthrishon.com` with the reset link. Check the inbox and spam.
@@ -365,11 +413,9 @@ Remove if present: `MDA_MAILJET_API_KEY`, `MDA_MAILJET_API_SECRET`, `MDA_GMAIL_C
 
 5. Negative check: enter an address that is not registered. The screen shows the same neutral message, and no new email appears in Resend.
 
-### 8.5 Rollback
+### 8.3 Undoing an environment change
 
-- Environment: `cp -a /etc/mda/env.bak-<stamp> /etc/mda/env && systemctl restart mda-api`.
-- Code: revert the merge commit on the server's release branch, then repeat 8.3 steps 2 to 4. An old mode value in the environment is refused by the code, so rollback never sends through a closed provider.
-
+`cp -a /etc/mda/env.bak-<stamp> /etc/mda/env && systemctl restart mda-api mda-worker`. An old mode value in the environment is refused by the code, so this never sends through a closed provider.
 
 ## Worker and automatic registration dates (D-85)
 
@@ -377,26 +423,24 @@ The worker (`app.notifications.worker`, service `mda-worker`) opens registration
 
 ## Migration history and rollback (Google sign-in and password reset release)
 
-**Revisions and who has applied them**
+**Revisions and who has applied them** (production checked 2026-12-31)
 
-| Revision | Content | Applied where |
-|---|---|---|
-| 0001 | initial schema | production |
-| 0002 | password reset tokens, Google identities, OAuth attempt states | production (current production revision) |
-| 0003 | password_hash nullable, first `sso_signups` table (as merged into develop) | develop; not production; disposable e2e database |
-| 0004 | corrective: one draft per Google identity, drops `used_at`, downgrade refused while password-less accounts exist | this release |
-| 0012 | Remember Me: `sessions.remember`, `sessions.expires_at`, `oauth_states.remember` | this release |
+| Revision | Content | In `main` | Applied to production |
+|---|---|---|---|
+| 0001 | initial schema | yes | yes |
+| 0002 | password reset tokens, Google identities, OAuth attempt states | yes | yes |
+| 0003 | password_hash nullable, first `sso_signups` table | yes | yes |
+| 0004 | corrective: one draft per Google identity, drops `used_at`, downgrade refused while password-less accounts exist | yes | yes |
+| 0005 `drop_personal_notes` | drops `personal_notes`; downgrade recreates the table empty | **no** | yes (2026-12-31, current revision) |
+| 0005 `volunteer_participation` | permanent participation history | yes | no |
+| 0006 to 0011 | schedule proposals, shift exceptions, card notes, proposal versions, confirmed attendance, review workflow | yes | no |
+| 0012 | Remember Me: `sessions.remember`, `sessions.expires_at`, `oauth_states.remember` | yes | no |
 
-Production was checked read-only before this release: revision `0002`. Nothing is applied to production until the owner
-approves the deploy. 0003 is never edited again; a database that ran the earlier 0003 is upgraded by 0004, so no
-database has to be recreated.
-
-**Deploy (roll forward):**
-1. Back up first: `pg_dump -Fc mda > mda-before-auth-<date>.dump`, stored outside the application folders.
-2. Deploy the code, then `alembic upgrade head` (runs 0003 through 0012 in order, each in one transaction).
-3. Restart `mda-api` and `mda-worker`. Check `GET /api/health` and `GET /api/auth/capabilities`.
+0003 is never edited again; a database that ran the earlier 0003 is upgraded by 0004, so no database has to be
+recreated. To roll forward, follow section 6, including its warning.
 
 **Rollback:** do not run a schema downgrade as a routine step.
+- These notes describe the revisions on `main`.
 - Downgrade of 0012 only drops three columns. Existing sessions fall back to 30 days of inactivity; nothing is
   deleted or revoked.
 - Downgrade of 0004 (and anything below it) is refused while any account has no password. The refusal happens before
@@ -406,7 +450,7 @@ database has to be recreated.
   Google-only accounts: the previous release answers a Google-only password login with 401 and does not crash. This is
   checked by `backend/tests/test_previous_release_compat.py` (set `MDA_PREVIOUS_BACKEND`).
 
-**Recovery from a bad release:** restore the backup from step 1 into a new database, verify it, and switch
+**Recovery from a bad release:** restore the pre-release backup into a new database, verify it, and switch
 `MDA_DATABASE_URL` only with the owner's approval. Do not restore over a running database.
 
 **Automated checks:** `test_sso_drafts.py` (refusal, corrective upgrade from the merged 0003),
