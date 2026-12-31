@@ -28,7 +28,6 @@ from app.mentoring.models import (
     MARKER_VALUES,
     MentorAccessExtension,
     MentoringSummary,
-    PersonalNote,
     ProgressCorrection,
     Ride,
     RideAssessment,
@@ -558,73 +557,6 @@ def extensions_for(db: Session, actor: Actor, trainee_id: uuid.UUID, now: dateti
              "ends_at": e.ends_at, "active": e.revoked_at is None and e.ends_at > now}
             for e in db.scalars(select(MentorAccessExtension).where(MentorAccessExtension.trainee_id == trainee_id)
                                 .order_by(MentorAccessExtension.starts_at.desc()))]
-
-
-# ---------------- personal notes ----------------
-
-def _note_out(n: PersonalNote) -> dict:
-    return {"id": str(n.id), "content": n.content, "shared": n.shared, "version": n.version,
-            "shift_id": str(n.shift_id) if n.shift_id else None, "created_at": n.created_at, "updated_at": n.updated_at}
-
-
-def my_notes(db: Session, actor: Actor) -> list[dict]:
-    return [_note_out(n) for n in db.scalars(select(PersonalNote).where(PersonalNote.author_id == actor.user_id)
-                                             .order_by(PersonalNote.created_at.desc()))]
-
-
-def create_note(db: Session, actor: Actor, content: str, shared: bool, shift_id: uuid.UUID | None,
-                now: datetime) -> PersonalNote:
-    if actor.level != "trainee":
-        raise forbidden("not_trainee", "סיכומים אישיים זמינים לחניכים")
-    content = (content or "").strip()
-    if not content:
-        raise bad_request("empty_note", "הסיכום ריק")
-    note = PersonalNote(author_id=actor.user_id, shift_id=shift_id, content=content, shared=shared, version=1,
-                        created_at=now, updated_at=now)
-    db.add(note)
-    db.flush()
-    # admin_only: a manager-facing feed must never reveal that a private note exists.
-    record(db, actor_id=actor.user_id, action="note_create", object_type="personal_note", object_id=note.id,
-           now=now, admin_only=True, meta={"shared": shared})
-    db.commit()
-    return note
-
-
-def update_note(db: Session, actor: Actor, note_id: uuid.UUID, content: str | None, shared: bool | None,
-                expected_version: int, now: datetime) -> PersonalNote:
-    note = db.scalar(select(PersonalNote).where(PersonalNote.id == note_id).with_for_update())
-    if note is None or (note.author_id != actor.user_id and not actor.is_admin):
-        raise not_found("note_not_found", "הסיכום לא נמצא")
-    if note.version != expected_version:
-        raise conflict("version_conflict", "הסיכום עודכן ממכשיר אחר. הטקסט שלך נשמר במכשיר",
-                       {"current": _note_out(note)})
-    if content is not None:
-        if not content.strip():
-            raise bad_request("empty_note", "הסיכום ריק")
-        note.content = content.strip()
-    if shared is not None:
-        note.shared = shared
-    note.version += 1
-    note.updated_at = now
-    record(db, actor_id=actor.user_id, action="note_update", object_type="personal_note", object_id=note.id,
-           now=now, admin_only=True, meta={"shared": note.shared})
-    db.commit()
-    return note
-
-
-def notes_for_reader(db: Session, actor: Actor, trainee_id: uuid.UUID, now: datetime) -> list[dict]:
-    """Admin: all notes (audited). Current home-day manager: shared notes only, no hint of others.
-    Everyone else: 404."""
-    acc = journal_access(db, actor, trainee_id, now)
-    q = select(PersonalNote).where(PersonalNote.author_id == trainee_id).order_by(PersonalNote.created_at.desc())
-    if acc.is_admin:
-        record(db, actor_id=actor.user_id, action="admin_notes_read", object_type="user", object_id=trainee_id,
-               now=now, admin_only=True)
-        db.commit()
-        return [_note_out(n) for n in db.scalars(q)]
-    if acc.is_home_manager:
-        return [_note_out(n) for n in db.scalars(q.where(PersonalNote.shared.is_(True)))]
-    raise not_found()
 
 
 def manager_trainees(db: Session, actor: Actor, now: datetime, weekday: int | None = None,

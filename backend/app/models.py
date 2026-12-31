@@ -16,7 +16,6 @@ from app.scheduling.models import AmbulanceSlot, Assignment, ScheduleVersion  # 
 from app.mentoring.models import (  # noqa: F401
     MentorAccessExtension,
     MentoringSummary,
-    PersonalNote,
     ProgressCorrection,
     Ride,
     RideAssessment,
