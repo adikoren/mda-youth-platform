@@ -357,6 +357,7 @@ Date: 2026-10-12 (milestones A, B and C; D-27 decided, D-43–D-45 added the sam
   - Tests: `tests/test_auto_open.py`.
 
 - **D-87 Production runs on the existing DigitalOcean Droplet** (2026-11-28, Adi). Supersedes D-83 (Hetzner) and the App Platform plan in `.do/app.yaml`, which is kept for reference only.
+  - **Host replaced by D-105:** production is now 165.22.16.233. The address below is history.
   - Target: https://188-166-161-195.sslip.io (Droplet 188.166.161.195). Caddy provides HTTPS and the static frontend; the API runs as the systemd service `mda-api`; settings live in `/etc/mda/env`. No new server and no provider move.
   - The worker runs as a systemd service `mda-worker`, installed by `deploy/droplet/install-worker.sh` from the `mda-api` unit.
   - `scripts/droplet-audit.sh` is a read-only server check.

@@ -104,4 +104,4 @@ Update: backups every day at midnight, kept 30 days (D-82). Still open for item 
 
 Update: hosting chosen, lowest cost: Hetzner server + Backblaze B2 backups (D-83). Open: Hetzner plan confirmation and server location (data residency), and approval to create the paid resources.
 
-Update (2026-11-28, D-87): hosting is the existing DigitalOcean Droplet (https://188-166-161-195.sslip.io), replacing the Hetzner choice. Open: backup destination within DigitalOcean (D-82), a real domain instead of sslip.io, monitoring and alerts. Checklist: docs/DEPLOYMENT.md.
+Update (2026-11-28, D-87): hosting is the existing DigitalOcean Droplet (https://188-166-161-195.sslip.io; since replaced by 165.22.16.233, see D-105), replacing the Hetzner choice. Open: backup destination within DigitalOcean (D-82), a real domain instead of sslip.io, monitoring and alerts. Checklist: docs/DEPLOYMENT.md.

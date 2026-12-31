@@ -15,7 +15,7 @@ Each item below is marked:
 | Item | Status | Evidence |
 |---|---|---|
 | Public site and HTTPS | Verified | `https://youthrishon.com/api/health` → 200 `{"ok":true}` (2026-12-03) |
-| Former sslip.io address | Retired | Redirected to `https://youthrishon.com`; the IP it encoded belongs to the old droplet, which is being deleted |
+| sslip.io address | Verified | The server also answers on `165-22-16-233.sslip.io` (Caddyfile, 2026-12-31). The old `188-166-161-195.sslip.io` points at the former Droplet and is not used. |
 | Background worker (`mda-worker`) | Reported | Owner says installed and running. Not checked here; see 4.1. The unit file is not in the repository (see 3). |
 | Google sign-in | Verified off | `/api/auth/capabilities` → `{"google":false}`; `/api/auth/google/start` → 404 |
 | Deployed frontend build | Verified old | Public files have `last-modified: Thu, 29 Oct 2026`. The frontend has not been republished since then. |
@@ -31,14 +31,10 @@ Each item below is marked:
 
 ## 2. Caddy
 
-### 2.1 Current layout (as documented; confirm with `cat /etc/caddy/Caddyfile`)
+### 2.1 Current layout (read from the server, 2026-12-31)
 
 ```caddy
-youthrishon.com {
-    redir https://youthrishon.com{uri} 308
-}
-
-youthrishon.com, www.youthrishon.com {
+youthrishon.com, www.youthrishon.com, 165-22-16-233.sslip.io {
     encode gzip
 
     handle /api/* {
@@ -53,14 +49,14 @@ youthrishon.com, www.youthrishon.com {
 }
 ```
 
-The sslip.io block only redirects. Anything added there does not reach the public site.
+One block serves all three names. There is no redirect block on this server.
 
 ### 2.2 Security and caching headers: the correct place
 
-Add these to the **`youthrishon.com, www.youthrishon.com` block**, not the sslip.io block:
+Add these to that single block:
 
 ```caddy
-youthrishon.com, www.youthrishon.com {
+youthrishon.com, www.youthrishon.com, 165-22-16-233.sslip.io {
     encode gzip
 
     header {
