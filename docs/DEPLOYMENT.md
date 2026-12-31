@@ -2,9 +2,9 @@
 
 Status: 2026-12-31. The application runs on the DigitalOcean **Droplet** `mda-app-6usd` (IP 165.22.16.233). The database is on **Aiven PostgreSQL** since 2026-12-28 (D-105). Public address: **https://youthrishon.com** (`www` is served by the same site). Do not provision another server or change providers without a new decision.
 
-> **Do not release `main` to this database yet.** Production does not run `main`. Since 2026-12-31 08:55 UTC it runs commit `d47ee0b` (branch `feature/remove-private-summaries`, remove private summaries), which is `develop` at `266e8fb` plus one commit and is not in `main`. Its migration `0005_drop_personal_notes` uses the same revision id as `main`'s `0005_volunteer_participation`. The database records `0005`, so Alembic run from `main` would treat `main`'s 0005 as already applied and skip it: the `volunteer_participation` table would never be created. `main` also still has the private-summary code, whose table has been dropped. The two histories have to be reconciled first, by an owner decision.
+> **Do not release `main` to this database yet.** Production does not run `main`. Since 2026-12-31 08:55 UTC it runs commit `d47ee0b` (branch `feature/remove-private-summaries`, remove private summaries), which is one commit on top of `266e8fb` (in `main`) and is itself not in `main`. Its migration `0005_drop_personal_notes` uses the same revision id as `main`'s `0005_volunteer_participation`. The database records `0005`, so Alembic run from `main` would treat `main`'s 0005 as already applied and skip it: the `volunteer_participation` table would never be created. `main` also still has the private-summary code, whose table has been dropped. The two histories have to be reconciled first, by an owner decision.
 
-This file replaces the earlier App Platform plan (D-87). That plan is in git history on `develop`.
+This file replaces the earlier App Platform plan (D-87). That plan is in git history (`git show e9869a3^:docs/DEPLOYMENT.md`).
 
 Each status is one of:
 - **Verified**: checked on the date given, by a command, a public request or the provider's API.
