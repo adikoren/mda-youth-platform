@@ -71,7 +71,7 @@ Date: 2026-10-12 (milestones A, B and C; D-27 decided, D-43–D-45 added the sam
   - Dedup is one per phase. A late worker pass after a phase's period sends nothing.
   - Trainee reminders also apply to morning and reinforcement shifts where the trainee recorded rides. Mentor reminders exist only for evening shifts.
 - **D-39 Progress** = number of server rides + sum of `count_delta` corrections. Last ride date = the latest ride's `occurred_on`. If a correction sets a date, the latest such correction replaces it, and only rides created after that correction can move it later. Corrections are made by the current home-day manager or admin, with a reason, and are audited. Progress is readable by the trainee, all managers (day, youth, admin) and mentors in their window. It is shown on the manager board as context, never as a priority formula.
-- **D-40 Personal notes.** Author = trainee.
+- **D-40 Personal notes.** Author = trainee. (Superseded by D-106: the feature is removed.)
   - Unshared notes: visible to the author and admins (admin reads are audited admin-only).
   - Shared notes: also visible to the author's current home-day manager, until unshared.
   - Managers see only shared notes, with no counts and no hint that others exist. Note audit rows are `admin_only`. Mentors never see notes.
@@ -326,6 +326,7 @@ Date: 2026-10-12 (milestones A, B and C; D-27 decided, D-43–D-45 added the sam
   - Cutover (2026-12-28): API and worker stopped on the old host; final `pg_dump -Fc`; `pg_restore` into Aiven; row counts matched for all 38 tables (410 rows); alembic at 0004; DNS A record moved to 165.22.16.233 (TTL lowered to 300 first).
   - Email: Resend, used only for password-reset mail. The worker's outbox is still `simulated` (`MDA_PUSH_CHANNEL` is `none`).
   - Settings on the new host were switched to production settings the same day. No secrets are stored in the repository.
+- **D-106 Private summaries are removed; the later migrations move up by one** (removal decided by Adi 2026-12-31; renumbering 2027-01-02). Personal notes with optional sharing are gone: model, service functions, routes, pages and the `personal_notes` table (`0005_drop_personal_notes`, destructive). Supersedes D-40 and the private-summary parts of the requirements documents, which stay as history. The removal commit calls itself D-104, a number already taken. Production ran that migration as `0005`, so it keeps the number and `main`'s former `0005` to `0012` are now `0006` to `0013`. A database migrated under the former numbers must be recreated, never stamped.
 
 ## Not built yet
 

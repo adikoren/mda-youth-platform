@@ -32,7 +32,6 @@ from app.scheduling.models import (  # noqa: F401
 from app.mentoring.models import (  # noqa: F401
     MentorAccessExtension,
     MentoringSummary,
-    PersonalNote,
     ProgressCorrection,
     Ride,
     RideAssessment,

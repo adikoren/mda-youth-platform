@@ -197,6 +197,8 @@ anonymization: free text written by managers can still identify people.
   immediately before either merge.
 - Local databases still at old ids of other lines (`mda_test`, `mda_e2e` at Remember Me's 0005, `mda_compat_test` at 0004) are
   not touched; `mda_agent2_test` was at this branch's old "0008" and must be recreated, never stamped.
+- **Renumbered 2027-01-02 (D-106):** production took `0005` for `drop_personal_notes`, so the ids above moved up by
+  one: the agent migrations are `0006` to `0012` and Remember Me is `0013`.
 - Re-check production before a release:
   `ssh root@165.22.16.233 'ls /opt/mda/migrations/versions; sudo -u postgres env PGOPTIONS="-c default_transaction_read_only=on" psql -X -d mda -Atc "select version_num from alembic_version"'`
 

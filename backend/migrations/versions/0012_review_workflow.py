@@ -1,8 +1,8 @@
 """review workflow (D-103): LangGraph checkpoint tables for the manager-review pause, and the proposal's graph run and
 review record
 
-Revision ID: 0011
-Revises: 0010
+Revision ID: 0012
+Revises: 0011
 
 The checkpoint tables are those of langgraph-checkpoint-postgres 3.2.1 (PostgresSaver.MIGRATIONS, frozen here so a
 later library upgrade cannot change this migration). The library's own version table is filled to match, so its
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0011"
-down_revision = "0010"
+revision = "0012"
+down_revision = "0011"
 branch_labels = None
 depends_on = None
 

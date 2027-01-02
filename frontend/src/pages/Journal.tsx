@@ -713,7 +713,6 @@ function ManagerTools({ j, reload }: { j: Journal; reload: () => void }) {
   const [shiftId, setShiftId] = useState(j.shifts[0]?.shift_id ?? "");
   const mentors = j.shifts.find((s) => s.shift_id === shiftId)?.mentors ?? [];
   const [mentorId, setMentorId] = useState("");
-  const notes = useLoad(() => api.get<{ id: string; content: string; created_at: string }[]>(`/api/journal/trainees/${j.trainee.id}/notes`));
 
   return (
     <>
@@ -746,11 +745,6 @@ function ManagerTools({ j, reload }: { j: Journal; reload: () => void }) {
             setMsg("התיקון נשמר ותועד"); setReason(""); setDelta("0"); setLastDate(""); reload();
           } catch (e) { setMsg(errorText(e)); }
         }}>שמירת תיקון</button>
-      </div>
-      <div className="card stack">
-        <strong>סיכומים אישיים ששותפו איתך</strong>
-        {(notes.data ?? []).length === 0 && <span className="muted">אין סיכומים משותפים.</span>}
-        {notes.data?.map((n) => <div key={n.id}><span className="muted">{fmtDateTime(n.created_at)}</span><div>{n.content}</div></div>)}
       </div>
       {msg && <div className="notice">{msg}</div>}
     </>
@@ -872,45 +866,6 @@ export function TraineeList({ weekday, back }: { weekday: number | null; back: s
           ? <Link key={t.id} to={`/journal/${t.id}?from=${encodeURIComponent(here)}`} className="card list-link">{body}</Link>
           : <div key={t.id} className="card list-link">{body}</div>;
       })}
-    </Shell>
-  );
-}
-
-// ---- personal notes ----
-interface Note { id: string; content: string; shared: boolean; version: number; created_at: string }
-export function NotesPage() {
-  const notes = useLoad(() => api.get<Note[]>("/api/notes"));
-  const [text, setText] = useState("");
-  const [shared, setShared] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  return (
-    <Shell title="סיכומים אישיים" back="/journal">
-      <div className="notice">
-        סיכום שלא שותף גלוי לך ולמנהלי המערכת (אדמין). אם תבחר/י לשתף, יראה אותו גם אחראי היום הקבוע שלך. אפשר לבטל שיתוף בכל עת.
-        הסיכומים האישיים נפרדים מסיכומי החניכה שהחונכים כותבים.
-      </div>
-      <div className="card stack">
-        <textarea rows={4} value={text} onChange={(e) => setText(e.target.value)} placeholder="מה למדתי, מה הרגשתי…" />
-        <label className="row"><input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} /> לשתף עם אחראי היום שלי</label>
-        <button className="btn primary" disabled={!text.trim()} onClick={async () => {
-          try { await api.post("/api/notes", { content: text, shared }); setText(""); setShared(false); notes.reload(); }
-          catch (e) { setErr(errorText(e)); }
-        }}>שמירה</button>
-        {err && <div className="error">{err}</div>}
-      </div>
-      {notes.data?.map((n) => (
-        <div key={n.id} className="card stack">
-          <span className="muted">{fmtDateTime(n.created_at)}</span>
-          <div>{n.content}</div>
-          <label className="row">
-            <input type="checkbox" checked={n.shared} onChange={async (e) => {
-              try { await api.put(`/api/notes/${n.id}`, { shared: e.target.checked, expected_version: n.version }); notes.reload(); }
-              catch (x) { setErr(errorText(x)); notes.reload(); }
-            }} />
-            {n.shared ? "משותף עם אחראי היום" : "לא משותף"}
-          </label>
-        </div>
-      ))}
     </Shell>
   );
 }

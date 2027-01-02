@@ -29,16 +29,3 @@ test("adding a ride counts once and selects the new ride", async ({ page }) => {
   await expect(page.getByLabel("בחירת נסיעה")).toHaveValue(/.+/);
   await expect(page.getByLabel("בחירת נסיעה")).toContainText(description);
 });
-
-test("a volunteer writes a personal note and it is still there after reload", async ({ page }) => {
-  // Personal notes are for trainees only (the server answers 403 for other levels).
-  await login(page, ACCOUNTS.trainee);
-  await page.goto("/notes");
-  await expect(page.getByText("סיכומים אישיים")).toBeVisible(); // wait for the page to load before typing
-  const text = `הערה אישית e2e ${Date.now()}`;
-  await page.getByPlaceholder("מה למדתי, מה הרגשתי…").fill(text);
-  await page.getByRole("button", { name: "שמירה" }).click();
-  await expect(page.getByText(text)).toBeVisible();
-  await page.reload();
-  await expect(page.getByText(text)).toBeVisible();
-});

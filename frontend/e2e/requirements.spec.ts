@@ -96,26 +96,6 @@ test("cancelling an ambulance returns its crew to the waiting list", async ({ pa
   await expect(evening.locator(".person").filter({ has: page.locator(`.name:text-is("${waitingName}")`) }).first()).toBeVisible();
 });
 
-// 4. §12 "privacy": a private personal note is not visible to a manager; a youth manager sees progress, not content.
-test("a private trainee note is not shown to the Day Manager of that trainee", async ({ page, browser }) => {
-  const trainee = firstTraineeEmailOnWeekday(4);
-  const ctx = await browser.newContext();
-  const tp = await ctx.newPage();
-  await login(tp, { email: trainee, password: process.env.E2E_DATASET_PASSWORD ?? "" });
-  await tp.goto("/notes");
-  await expect(tp.getByText("סיכומים אישיים")).toBeVisible();
-  const text = `הערה פרטית לבדיקה ${Date.now()}`;
-  await tp.getByPlaceholder("מה למדתי, מה הרגשתי…").fill(text);
-  await tp.getByRole("button", { name: "שמירה" }).click();
-  await expect(tp.getByText(text)).toBeVisible();
-  await ctx.close();
-
-  await login(page, ACCOUNTS.thuManager);
-  await page.goto(`/journal/${traineeIdByEmail(trainee)}`);
-  await expect(page.getByText("בחירת נסיעה").or(page.getByText("היומן לא נמצא"))).toBeVisible();
-  await expect(page.getByText(text)).toHaveCount(0);
-});
-
 test("a youth manager sees trainee progress but not the case content", async ({ page }) => {
   await login(page, { email: "youth.manager@example.test", password: process.env.E2E_PASSWORD ?? "" });
   await page.goto("/manage/trainees/day/4");

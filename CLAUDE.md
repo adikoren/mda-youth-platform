@@ -25,7 +25,7 @@ Explicit user decisions outrank proposals. Technical choices in these files are 
 - Manual scheduling and publication; no automatic recommendations.
 - A user may have multiple roles. Home-day membership is separate from roles.
 - Enforce authorization in the backend, including guest and mentor time windows.
-- Never show drafts to volunteers. Never expose private summaries or even their existence to unauthorized users.
+- Never show drafts to volunteers.
 - Invitation UI exists only for active invitations.
 - Never claim a phone notification was delivered if only a database row was created.
 - Do not introduce real volunteer or patient data during the prototype.

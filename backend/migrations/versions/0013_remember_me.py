@@ -1,7 +1,7 @@
 """Remember Me: session lifetime stored on the server, and the choice carried through Google sign-in
 
-Revision ID: 0005
-Revises: 0004
+Revision ID: 0013
+Revises: 0012
 
 Existing sessions are NOT changed. They keep their original policy (30 days of inactivity, no absolute end): expires_at
 stays NULL for every row that exists before this migration, and remember is false for them. The new lifetimes apply
@@ -14,8 +14,8 @@ hours. That is a weaker policy, not data loss, so the downgrade is a rollback pa
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0012"
-down_revision = "0011"
+revision = "0013"
+down_revision = "0012"
 branch_labels = None
 depends_on = None
 
