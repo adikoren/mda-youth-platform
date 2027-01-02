@@ -112,8 +112,9 @@ def can_view_published_schedule(db: Session, actor: Actor, day: ActivityDay, now
 
 
 def can_view_profile(db: Session, actor: Actor, user_id: uuid.UUID) -> bool:
-    """Personal profile (name, level, home day, contact). Self, Admin and Youth Manager always; a Day Manager
-    only for people registered or assigned on a date they manage. Anyone else gets not-found."""
+    """Personal profile (name, level, home day, contact). Self, Admin and Youth Manager always; a Day Manager for
+    the current home-day volunteers of a day they manage (always, D-98: the 60-day purge must not hide them), and for
+    people registered or assigned on a date they manage. Anyone else gets not-found."""
     from app.registration.models import Registration
     from app.scheduling.models import Assignment
     from sqlalchemy import extract
@@ -123,6 +124,10 @@ def can_view_profile(db: Session, actor: Actor, user_id: uuid.UUID) -> bool:
         return True
     if not actor.managed_weekdays:
         return False
+    from app.accounts.models import DayMembership
+    if db.scalar(select(DayMembership.user_id).where(DayMembership.user_id == user_id, DayMembership.valid_to.is_(None),
+                                                     DayMembership.weekday.in_(sorted(actor.managed_weekdays)))):
+        return True
     dow = extract("dow", ActivityDay.local_date).in_(sorted(actor.managed_weekdays))
     on_registration = exists().where(Registration.user_id == user_id, Registration.activity_day_id == ActivityDay.id)
     on_schedule = exists().where(Assignment.version_id == ActivityDay.latest_published_version_id,

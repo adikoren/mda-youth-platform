@@ -260,7 +260,6 @@ export function Home() {
       <nav className="quick" aria-label="קיצורים">
         <Link to="/history">ההיסטוריה שלי</Link>
         {me?.level === "trainee" && <Link to="/journal">יומן נסיעות</Link>}
-        {me?.level === "trainee" && <Link to="/notes">סיכומים אישיים</Link>}
       </nav>
     </Shell>
   );

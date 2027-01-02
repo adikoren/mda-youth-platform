@@ -351,3 +351,5 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .hc-chip-registration_open { border-color: #93C5FD; color: #1E40AF; }
 .hc-chip-awaiting_assignment { border-color: #FCD34D; color: #854D0E; }
 .hc-notes { display: block; color: var(--ink); text-decoration: none; font-weight: 600; }
+.remember { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.remember input { width: 20px; height: 20px; margin: 0; }

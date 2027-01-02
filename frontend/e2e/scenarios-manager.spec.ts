@@ -4,10 +4,7 @@ import { expect, test } from "@playwright/test";
 import { setWindow, dateTexts, upcomingDate } from "./db";
 import { ACCOUNTS, login, openNextThursdayBoard } from "./helpers";
 
-// Shared state (invitations, publication): these run once, on the phone project.
-test.beforeEach(async ({}, testInfo) => {
-  test.skip(testInfo.project.name !== "phone", "shared-state scenarios run once per e2e database");
-});
+// Shared state (invitations, publication): each project run starts from a fresh database (`npm run e2e:fresh`).
 
 test("a personal invitation for another day is shown to the invitee and can be confirmed", async ({ page, browser }) => {
   // Day Manager of Thursday invites a Monday volunteer to Thursday (the nearest Thursday, as openNextThursdayBoard picks).
@@ -33,9 +30,8 @@ test("a personal invitation for another day is shown to the invitee and can be c
   await invitee.close();
 });
 
-// Publication is one-way and the e2e database is shared, so this scenario runs once (on the phone project).
-test("a draft is hidden from volunteers until publication, and publication closes registration", async ({ page, browser }, testInfo) => {
-  test.skip(testInfo.project.name !== "phone", "publication runs once per e2e database");
+// Publication is one-way; the database is reset before each project run, so this scenario runs on every project.
+test("a draft is hidden from volunteers until publication, and publication closes registration", async ({ page, browser }) => {
   await login(page, ACCOUNTS.thuManager);
   await openNextThursdayBoard(page);
   await expect(page.getByText("טיוטה פרטית")).toBeVisible();

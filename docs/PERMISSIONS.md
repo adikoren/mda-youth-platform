@@ -3,6 +3,8 @@
 Status: **decided (D-107, 2026-12-06, clarified the same day). Confirmations (a)–(e) approved 2026-12-31. Authorization code is NOT changed yet; implementation of §6 waits for an explicit go-ahead.**
 
 > Update 2026-12-31 (D-106): private summaries are removed from the product and their stored data is to be deleted. Every row, rule and test about private summaries in this file is superseded and falls away when D-106 is implemented. Until then they describe the current code.
+>
+> 2027-01-02: D-106 is now in `main`; the private-summary rows below are history.
 
 This file is the single active definition of application permissions. Where an older document says something different about a role, that older text is superseded by this file and by `docs/DECISIONS.md` D-107, and the older text carries a pointer here.
 

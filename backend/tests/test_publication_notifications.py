@@ -1,6 +1,6 @@
-"""Publication notification recipients (decision 2026-10-12, DESIGN_REVIEW §10.7):
-assigned AND waiting volunteers of each affected shift, one message per person per publication,
-and only after a manual publication — never for draft edits."""
+"""Publication notification recipients. First publication: everyone scheduled or waiting on the date.
+Republication (D-62, revised 2026-12-05): only volunteers affected by the change. One message per person per
+publication, and only after a manual publication — never for draft edits."""
 from collections import Counter
 from datetime import timedelta
 
@@ -41,7 +41,7 @@ def extra_thursday_volunteers(db, clock, n=2):
 
 # ---------- waiting recipients ----------
 
-def test_republication_notifies_assigned_and_waiting_of_the_affected_shift(world, db, clock):
+def test_republication_notifies_only_people_affected_by_the_change(world, db, clock):
     extra, added = extra_thursday_volunteers(db, clock)
     for key in ("thu_youth", "thu_mentor", "thu_trainee"):
         assert register(Client(world.users[key].email), world.day(THU), evening=True).status_code == 200
@@ -65,20 +65,15 @@ def test_republication_notifies_assigned_and_waiting_of_the_affected_shift(world
     msgs = by_user(schedule_messages(db, second["published_version_id"]))
     U = world.users
     assert msgs[U["thu_mentor"].id].event_type == "assigned"
-    assert msgs[U["thu_youth"].id].event_type == "schedule_changed"
-    assert msgs[U["thu_trainee"].id].event_type == "schedule_changed_waiting"
-    assert msgs[added.id].event_type == "schedule_changed_waiting"
-    # Decision 2026-10-16: every waiting volunteer of the date hears about the republished schedule, including
-    # for shifts this publication did not touch, so the trainee hears about both the evening and reinforcement.
-    assert changes(msgs[U["thu_trainee"].id]) == {("evening", "waiting"), ("reinforcement", "waiting")}
-    # Not in the pool (never registered / withdrew / other day): nothing.
-    assert set(msgs) == {U["thu_mentor"].id, U["thu_youth"].id, U["thu_trainee"].id, added.id}
-    assert second["notifications_queued"] == 4
+    assert msgs[U["thu_youth"].id].event_type == "schedule_changed"     # their ambulance's crew changed
+    assert changes(msgs[U["thu_youth"].id]) == {("evening", "changed")}
+    # D-62 (2026-12-05): people still waiting, with no new ambulance in their shift, are not affected.
+    assert set(msgs) == {U["thu_mentor"].id, U["thu_youth"].id}
+    assert second["notifications_queued"] == 2
 
-    # Waiting volunteers see the message in their own feed; text is Hebrew.
+    # The waiting trainee's feed has only the first publication's message; text is Hebrew.
     feed = Client("thu.trainee@x.test").get("/api/me/notifications").json()
-    waiting_note = next(n for n in feed if n["event_type"] == "schedule_changed_waiting")
-    assert "ממתין" in waiting_note["text"] and waiting_note["phone_status"] == "queued"
+    assert [n["event_type"] for n in feed] == ["schedule_published"] and feed[0]["phone_status"] == "queued"
     # Someone who withdrew before any assignment is not on the waiting list and gets nothing.
     assert Client(extra.email).get("/api/me/notifications").json() == []
 
@@ -134,12 +129,12 @@ def test_one_message_per_person_per_publication_across_shifts_and_retries(world,
     body = {"draft_id": draft["id"], "expected_edit_count": draft["edit_count"]}
     second = mgr.post(f"/api/manage/days/{world.day(SAT)}/publish", body).json()
     msgs = schedule_messages(db, second["published_version_id"])
-    assert sorted(Counter(m.recipient_user_id for m in msgs).values()) == [1, 1]
+    assert sorted(Counter(m.recipient_user_id for m in msgs).values()) == [1]
     m = by_user(msgs)
     assert m[U["thu_youth"].id].event_type == "assigned"
     assert changes(m[U["thu_youth"].id]) == {("morning", "assigned"), ("evening", "waiting_new_ambulance")}
-    assert m[U["mon_vol"].id].event_type == "schedule_changed"
-    assert changes(m[U["mon_vol"].id]) == {("evening", "changed"), ("morning", "waiting")}
+    # mon_vol's seat and crew did not change, and the morning got no new ambulance: not affected.
+    assert U["mon_vol"].id not in m
 
     # A retried publish request adds nothing.
     total = db.scalar(select(func.count()).select_from(OutboxMessage))
@@ -166,7 +161,39 @@ def test_trainee_waiting_for_evening_and_reinforcement_gets_one_message(world, d
     mine = [m for m in schedule_messages(db, r["published_version_id"])
             if m.recipient_user_id == world.users["thu_trainee"].id]
     assert len(mine) == 1
-    assert changes(mine[0]) == {("evening", "waiting_new_ambulance"), ("reinforcement", "waiting")}
+    # The new evening ambulance concerns them; the reinforcement change (someone else seated) does not.
+    assert changes(mine[0]) == {("evening", "waiting_new_ambulance")}
+
+
+def test_republication_skips_unaffected_crews_and_tells_moved_and_removed_people(world, db, clock):
+    other, _ = extra_thursday_volunteers(db, clock)
+    for email in ("thu.youth@x.test", "thu.mentor@x.test", "thu.trainee@x.test", other.email):
+        assert register(Client(email), world.day(THU), evening=True).status_code == 200
+    mgr = Client("thu.mgr@x.test")
+    ev = shift(board(mgr, world.day(THU)), "evening")
+    a1, a2 = ev["slots"][0]["slot_key"], ev["slots"][1]["slot_key"]
+    assign(mgr, a1, world.uid("thu_mentor"))
+    assign(mgr, a1, world.uid("thu_youth"))
+    assign(mgr, a2, str(other.id))
+    publish(mgr, world.day(THU))
+    board(mgr, world.day(THU))
+    # Move the youth volunteer to ambulance 2 (so ambulance 1 and 2 crews both change), then republish.
+    assert mgr.post(f"/api/manage/shifts/{ev['id']}/move", {"user_id": world.uid("thu_youth"),
+                                                          "to_slot_key": a2}).status_code == 200
+    r = publish(mgr, world.day(THU)).json()
+    m = by_user(schedule_messages(db, r["published_version_id"]))
+    U = world.users
+    assert set(m) == {U["thu_youth"].id, U["thu_mentor"].id, other.id}
+    assert all(x.event_type == "schedule_changed" for x in m.values())
+    # Remove the mentor: the mentor is told, and the now-empty ambulance has no one else; ambulance 2 is untouched.
+    board(mgr, world.day(THU))
+    assert mgr.post(f"/api/manage/shifts/{ev['id']}/unassign", {"user_id": world.uid("thu_mentor")}).status_code == 200
+    r = publish(mgr, world.day(THU)).json()
+    m = by_user(schedule_messages(db, r["published_version_id"]))
+    assert set(m) == {U["thu_mentor"].id} and m[U["thu_mentor"].id].event_type == "unassigned"
+    assert "activity_day_id" not in m[U["thu_mentor"].id].payload        # removed: no schedule references
+    # The waiting trainee was never affected by these republications.
+    assert U["thu_trainee"].id not in m
 
 
 # ---------- draft isolation ----------

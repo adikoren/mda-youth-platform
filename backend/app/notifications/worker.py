@@ -21,6 +21,7 @@ from app.accounts.google import purge_expired_drafts
 from app.days.auto_open import ensure_open_dates
 from app.days.models import ActivityDay
 from app.scheduling.retention import purge_expired
+from app.agent.proposals import run_next_queued
 from app.notifications.models import OutboxMessage
 from app.notifications.outbox import day_manager_ids, enqueue
 from app.registration.models import Invitation
@@ -190,8 +191,10 @@ def run_once(now: datetime | None = None) -> dict:
         purged = purge_expired(db, now)  # schedule retention: two months after a date's last shift
     with session_factory()() as db:
         drafts = purge_expired_drafts(db, now)  # unfinished Google registrations whose time has run out
+    with session_factory()() as db:
+        proposal = run_next_queued(db, now)  # scheduling proposals: at most one build per pass (D-92)
     return {"dates_created": len(opened), "reminders_created": created, "schedule_versions_purged": purged["versions"],
-            "sso_drafts_purged": drafts, **stats}
+            "sso_drafts_purged": drafts, "proposal_built": str(proposal) if proposal else None, **stats}
 
 
 def main() -> None:

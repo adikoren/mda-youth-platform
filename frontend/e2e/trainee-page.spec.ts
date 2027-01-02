@@ -4,7 +4,7 @@ import { ACCOUNTS, login } from "./helpers";
 // A trainee with at least one recorded ride, so the ride selector and the assessment form are present.
 async function openTraineeWithRides(page: import("@playwright/test").Page) {
   await page.goto("/manage/trainees/day/4");
-  await page.locator("a.card.list-link", { hasNotText: "0 נסיעות" }).first().click();
+  await page.locator("a.card.list-link", { hasNotText: "מספר מקרים: 0" }).first().click();
   await expect(page.getByLabel("סיכום החניך")).toBeVisible();
 }
 
