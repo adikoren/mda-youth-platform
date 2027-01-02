@@ -479,6 +479,20 @@ def _snapshot(db: Session, version_id: uuid.UUID | None) -> tuple[dict, dict]:
     return people, slots
 
 
+def _cancelled_seats(db: Session, version_id: uuid.UUID | None) -> dict:
+    """shift_id -> {user_id: slot_key} of the volunteers who cancelled their own seat on this version. They were in
+    the published crew, so their crewmates' crew has changed, but they themselves are not told again."""
+    seats: dict[uuid.UUID, dict[uuid.UUID, uuid.UUID]] = {}
+    if version_id is None:
+        return seats
+    rows = db.execute(select(Assignment.shift_id, Assignment.user_id, AmbulanceSlot.slot_key)
+                      .join(AmbulanceSlot, AmbulanceSlot.id == Assignment.slot_id)
+                      .where(Assignment.version_id == version_id, ~live_assignment()))
+    for shift_id, user_id, slot_key in rows:
+        seats.setdefault(shift_id, {})[user_id] = slot_key
+    return seats
+
+
 def _add_baseline_slots(db: Session, version_id: uuid.UUID, shift: Shift) -> None:
     for i in range(shift.baseline_slots):
         db.add(AmbulanceSlot(version_id=version_id, shift_id=shift.id, ordinal=i + 1, capacity=DEFAULT_CAPACITY))
@@ -737,8 +751,12 @@ def _publication_notifications(db: Session, day: ActivityDay, shifts: dict, prev
     old_people, old_slots = _snapshot(db, previous_id)
     pools = shift_pools(db, day, list(shifts.values()))
     first = previous_id is None
+    cancelled = _cancelled_seats(db, previous_id)
+    # The schedule as it was published, including seats cancelled since: what the crews are compared against.
+    published = {sid: {**cancelled.get(sid, {}), **old_people.get(sid, {})} for sid in shifts}
 
-    if not first and not _day_schedule_changed(shifts, new_people, old_people, new_slots, old_slots):
+    if not first and not any(_day_schedule_changed(shifts, new_people, before, new_slots, old_slots)
+                             for before in (old_people, published)):
         return 0  # a republication with no net change to the schedule notifies nobody
 
     changes: dict[uuid.UUID, list[tuple[str, str]]] = {}  # user -> [(shift kind, change)]
@@ -747,7 +765,7 @@ def _publication_notifications(db: Session, day: ActivityDay, shifts: dict, prev
         added = set(new_map) - set(old_map)
         removed = set(old_map) - set(new_map)
         new_slot_keys = set(new_slots.get(shift_id, {})) - set(old_slots.get(shift_id, {}))
-        waiting = set(pools.get(shift_id, {})) - set(new_map) - removed
+        waiting = set(pools.get(shift_id, {})) - set(new_map) - removed - set(cancelled.get(shift_id, {}))
         if first:
             waiting_change = "published_waiting"
         else:
@@ -762,7 +780,7 @@ def _publication_notifications(db: Session, day: ActivityDay, shifts: dict, prev
             for uid in waiting:
                 changes.setdefault(uid, []).append((shift.kind, waiting_change))
             continue
-        old_crews, new_crews = _crews(old_map), _crews(new_map)
+        old_crews, new_crews = _crews(published[shift_id]), _crews(new_map)
         for uid in set(new_map) - added:
             where = new_map[uid]
             moved = old_map[uid] != where

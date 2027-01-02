@@ -165,7 +165,7 @@ def test_admin_sees_every_date_and_only_their_own_rows(world, db, clock):
 
 def test_range_is_validated(world, db, clock):
     clock.set(at("2026-10-11", "09:00"))
-    for query in ("from=2026-10-20&to=2026-10-10", "from=2026-01-01&to=2026-03-10", "from=2026-13-01&to=2026-13-02"):
+    for query in ("from=2026-10-20&to=2026-10-10", "from=2026-01-01&to=2026-03-10", "from=2026-13-01&to=2026-13-02", "from=9999-12-01"):
         r = Client("thu.youth@x.test").get(f"/api/me/calendar?{query}")
         assert r.status_code == 400 and r.json()["code"] == "calendar_range_invalid", (query, r.text)
 

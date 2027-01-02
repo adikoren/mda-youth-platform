@@ -39,7 +39,7 @@ def parse_range(raw_from: str | None, raw_to: str | None, now: datetime) -> tupl
     try:
         start = date.fromisoformat(raw_from) if raw_from else today.replace(day=1)
         end = date.fromisoformat(raw_to) if raw_to else _month_end(start)
-    except ValueError:
+    except (ValueError, OverflowError):
         raise bad_request("calendar_range_invalid", "התאריכים שנבחרו לא תקינים")
     if start > end or (end - start).days + 1 > MAX_SPAN_DAYS:
         raise bad_request("calendar_range_invalid", "טווח התאריכים לא תקין")

@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.notifications.models import OutboxMessage
 from tests.conftest import Client, at
-from tests.helpers import assign, board, publish, shift
+from tests.helpers import assign, board, publish, register, shift
 from tests.test_cancellation import BEFORE_PUBLICATION, THU, cancel, evening_row, publish_with
 
 
@@ -75,3 +75,26 @@ def test_republication_without_any_edit_is_refused(world, db, clock):
     board(mgr, world.day(THU))
     pub = publish(mgr, world.day(THU))
     assert pub.status_code == 409 and pub.json()["code"] == "nothing_to_publish", pub.text
+
+
+def test_crewmate_of_a_self_cancelled_volunteer_is_told_the_crew_changed(world, db, clock):
+    clock.set(at(BEFORE_PUBLICATION, "21:00"))
+    for key in ("thu_youth", "thu_mentor", "thu_trainee"):
+        assert register(Client(world.users[key].email), world.day(THU), evening=True).status_code == 200
+    mgr = Client("thu.mgr@x.test")
+    ambulance = shift(board(mgr, world.day(THU)), "evening")["slots"][0]["slot_key"]
+    youth, mentor, trainee = (world.uid(k) for k in ("thu_youth", "thu_mentor", "thu_trainee"))
+    assert assign(mgr, ambulance, str(youth)).status_code in (200, 201)
+    assert assign(mgr, ambulance, str(mentor)).status_code in (200, 201)
+    assert publish(mgr, world.day(THU)).status_code == 200
+
+    assert cancel(Client("thu.youth@x.test"), evening_row(db).id).status_code == 200
+    ev = shift(board(mgr, world.day(THU)), "evening")
+    other = [s for s in ev["slots"] if s["slot_key"] != ambulance][0]
+    assert assign(mgr, other["slot_key"], str(trainee)).status_code in (200, 201)
+    pub = publish(mgr, world.day(THU))
+    assert pub.status_code == 200, pub.text
+    version = pub.json()["published_version_id"]
+
+    assert _events(db, version, mentor) == ["schedule_changed"]
+    assert _events(db, version, youth) == []
