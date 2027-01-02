@@ -63,5 +63,6 @@ Thumbs.db
 *.swp
 
 # --- Local tool state (Claude Code sessions, local launch configs) ---
-.claude/
+.claude/*
+!.claude/agents/
 release-out/

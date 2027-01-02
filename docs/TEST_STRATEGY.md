@@ -88,3 +88,22 @@ Done since the first version: §12 scenarios for invitation confirmation, late-r
 4. Accessibility scan (axe) on the main screens in the e2e suite.
 5. Push delivery: keep manual. Automated tests cover the subscription and the payload; delivery needs a real device.
 6. Flake policy: a flaky e2e test is quarantined with an issue, not retried silently. `retries` stays at 0 until a real flake is seen.
+
+## 8. Youth Manager permissions (D-107)
+
+Youth Managers have Admin-equivalent application permissions, with two rules (`docs/PERMISSIONS.md`). Existing tests that encode the old restriction must change with the code. None is deleted; each is re-asserted for the new rule.
+
+- `backend/tests/test_admin_authorization.py` (youth manager 404 and 403 assertions) → allowed for the admin interface, templates and approval; admin-role grant stays refused.
+- `backend/tests/test_journal.py` `test_youth_manager_and_guest_day_manager_see_progress_only` → youth manager reads journal content; guest day manager unchanged.
+- `backend/tests/test_registration.py` `test_registration_list_visible_to_youth_manager_and_scope_only` → all dates.
+- `backend/tests/test_scheduling.py` `test_youth_manager_reads_published_only_and_cannot_edit` → board, draft and assign allowed.
+- `backend/tests/test_signup_approval_scope.py` `test_admin_keeps_full_access_and_youth_manager_keeps_no_approval_right` → youth manager approves any weekday. Day Manager scope tests stay as they are.
+- `frontend/e2e/requirements.spec.ts` "a youth manager sees trainee progress but not the case content" → youth manager sees journal content; the private-notes panel is absent.
+
+New tests required (planned in `docs/PERMISSIONS.md` §6, P4):
+- Approval: a Youth Manager approves an applicant on any weekday; Day Manager scope is unchanged; a regular volunteer cannot list or approve; a temporary Day Manager approves only inside the interval; approval is audited.
+- Private summaries (exception 1): a Youth Manager gets 404 on every route that exposes a private summary or its existence (`GET /journal/trainees/{id}/notes`, `GET /notes`, `PUT /notes/{id}`); no response for journal, progress, profile, search, calendar or notifications contains private-summary text or counts; there is no export route for private summaries; the policy functions for private summaries return false for Youth Managers in every case; Admin behaviour is unchanged.
+- Agent (on its branch): a Youth Manager may run the agent but never sees private summaries in its input or output.
+- Frontend unit tests for the helpers (`hasFullAccess`, approval visibility) and Playwright journeys for each role, including the notes panel being absent for a Youth Manager.
+
+Update 2026-12-31 (D-106): private summaries are removed from the product. The private-summary tests above (`test_admin_authorization.py` notes assertions, `test_journal.py` `test_personal_notes_privacy_and_sharing`, the e2e notes specs) are removed together with the feature. The Youth Manager tests stay.

@@ -22,7 +22,7 @@ Acceptance: drafts stay hidden; time alone never publishes; registration is uniq
 
 Implement role-specific ride entry, mentor history access, current assessment editing and manager extensions. Add sequence allocation, automatic progress and explicit manager corrections. Implement conflict handling for two mentors.
 
-Acceptance: one ride is counted once despite retries/concurrent edits; youth cannot assess; trainee can enter permitted descriptions; history access obeys window; previous managers lose access after transfer; a shift without rides does not change the last ride date.
+Acceptance: one ride is counted once despite retries/concurrent edits; youth volunteers cannot assess (Youth Managers follow D-107, docs/PERMISSIONS.md); trainee can enter permitted descriptions; history access obeys window; previous managers lose access after transfer; a shift without rides does not change the last ride date.
 
 ## Phase 4 — notifications and scheduled work
 

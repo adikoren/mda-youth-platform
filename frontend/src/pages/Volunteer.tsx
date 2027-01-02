@@ -7,6 +7,10 @@ import { LevelBadge, Loading, Shell, TimeRange, WhatsAppLink, errorText, useLoad
 import { newRideId } from "../offline";
 import { countdownParts, dayLifecycle, shiftLifecycle, type Lifecycle } from "../lifecycle";
 import { NotificationNotice } from "./Journal";
+import { HomeCalendar } from "./home/HomeCalendar";
+
+// Calendar-first home (design review revision 2). Off unless VITE_HOME_CALENDAR=1; then the old sections are not rendered.
+const CALENDAR_HOME = import.meta.env.VITE_HOME_CALENDAR === "1";
 
 interface RegShift {
   shift_id: string;
@@ -164,6 +168,8 @@ export function Home() {
         </section>
       )}
 
+      {CALENDAR_HOME && <HomeCalendar />}
+      {!CALENDAR_HOME && (<>
       <section className="section">
         <h3 className="section-title">השיבוץ הבא שלי</h3>
         {next.data && !next.data.assignment && (
@@ -242,6 +248,14 @@ export function Home() {
           <button className="btn ghost small" onClick={() => setAllNotes(!allNotes)}>{allNotes ? "פחות" : "כל ההודעות"}</button>
         )}
       </section>
+      </>)}
+      {CALENDAR_HOME && (
+        <section className="section">
+          <Link className="hc-notes" to="/notifications">
+            הודעות{notes.data?.[0] ? `: ${noteLine(notes.data[0])}` : ""} ›
+          </Link>
+        </section>
+      )}
 
       <nav className="quick" aria-label="קיצורים">
         <Link to="/history">ההיסטוריה שלי</Link>

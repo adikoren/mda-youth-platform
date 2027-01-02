@@ -63,7 +63,7 @@ Home-day members can read published schedules for their day. Assigned guests can
 
 Formal mentors assigned to a crew can access trainees in that crew during the configured window; all crew mentors count, without a permanent mentor-trainee ownership relation. Historical crew membership and extensions need preservation so later edits do not rewrite authorship. Exact post-cancellation mentoring access is open.
 
-The current home-day manager has journal access; the previous manager loses it on transfer. Guest-day managers receive progress summary only. Youth oversight receives progress summary only, without mentoring content. A trainee's private summary must be excluded from unauthorized queries, counts and search results.
+The current home-day manager has journal access; the previous manager loses it on transfer. Guest-day managers receive progress summary only. Youth oversight: superseded by D-107 (Admin-equivalent application access, except private summaries; pending confirmation (c); docs/PERMISSIONS.md). Historical: receives progress summary only, without mentoring content. A trainee's private summary must be excluded from unauthorized queries, counts and search results.
 
 ## Fields still unresolved
 
