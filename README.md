@@ -2,7 +2,7 @@
 
 > מערכת שיבוץ למתנדבי נוער, מד״א ראשון לציון. אב־טיפוס עם **נתונים סינתטיים בלבד**.
 > Milestones A (accounts, access, all-day calendar), B (registration, draft/publish scheduling) and
-> C (ride journal, mentoring, offline drafts, personal notes) are implemented. Real phone notifications (D) are not.
+> C (ride journal, mentoring, offline drafts) are implemented. Real phone notifications (D) are not.
 
 Hebrew-only, RTL, mobile-first web app. FastAPI + synchronous SQLAlchemy 2 + PostgreSQL + Alembic, React/TypeScript (Vite), with a PostgreSQL outbox and a Python worker. Modular monolith.
 
@@ -87,7 +87,7 @@ cd frontend && npm test       # conflict-merge unit tests (Node 23+ built-in run
   - two mentors sharing access, with stale writes returning a conflict;
   - marker validation, completeness rules, and reminders at shift end and 09:00;
   - window expiry on sync, and reopening by the home-day manager or admin;
-  - progress and audited corrections, and personal-note privacy and sharing.
+  - progress and audited corrections.
 - **Publication notifications:** assigned and waiting recipients, one message per person per publication across shifts and retries, and no notifications from draft edits (including edits that cancel each other out).
 - **Duplicate rides:** who may cancel, audit, progress and completeness, refused edits, offline retries that never revive a cancelled ride, restore, DB constraints, and the mentor access-end hint for offline copies.
 - **Worker:** reminders, retries, truthful delivery state, and the removal of the closing-soon reminder.

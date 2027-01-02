@@ -10,7 +10,7 @@ import { BoardPage, ManageHub, SignupApprovals, TraineeDay, TraineesEntry } from
 import { AttendancePage, PendingAttendance } from "./pages/manage/Attendance";
 import { ProfilePage } from "./pages/Profile";
 import { AccountPage } from "./pages/AccountPage";
-import { JournalPage, MentorHome, NotesPage, NotificationsHelp, OfflineHome } from "./pages/Journal";
+import { JournalPage, MentorHome, NotificationsHelp, OfflineHome } from "./pages/Journal";
 import { AdminAudit, AdminCalendar, AdminOutbox, AdminUsers, YouthManager } from "./pages/admin/Admin";
 
 // Old youth-manager addresses now live under the unified management area; day-specific links keep their day.
@@ -63,7 +63,6 @@ function App() {
       <Route path="/journal" element={<Guard><JournalPage /></Guard>} />
       <Route path="/journal/:traineeId" element={<Guard><JournalPage /></Guard>} />
       <Route path="/mentor" element={<Guard><MentorHome /></Guard>} />
-      <Route path="/notes" element={<Guard><NotesPage /></Guard>} />
       <Route path="/notifications" element={<Guard><NotificationsHelp /></Guard>} />
       <Route path="/people/:userId" element={<Guard><ProfilePage /></Guard>} />
       <Route path="/profile" element={<Guard><AccountPage /></Guard>} />

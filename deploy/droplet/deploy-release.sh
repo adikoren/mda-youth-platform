@@ -20,7 +20,7 @@ BACKUP_ROOT=/var/backups/mda
 CODE_DIR=/opt/mda
 WEB_DIR=/opt/mda/web
 PUBLIC_URL="${PUBLIC_URL:-https://youthrishon.com}"   # override on a test server, or its public check reads production
-EXPECTED_MIGRATION="${EXPECTED_MIGRATION:-0004}"   # what production is at today (checked 2026-12-30)
+EXPECTED_MIGRATION="${EXPECTED_MIGRATION:-0005}"   # what production is at today (checked 2027-01-02)
 ALLOW_RETENTION="${ALLOW_RETENTION:-0}"
 
 say()  { printf '\n== %s\n' "$*"; }

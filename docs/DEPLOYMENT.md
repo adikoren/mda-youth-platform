@@ -2,7 +2,7 @@
 
 Status: 2026-12-31. The application runs on the DigitalOcean **Droplet** `mda-app-6usd` (IP 165.22.16.233). The database is on **Aiven PostgreSQL** since 2026-12-28 (D-105). Public address: **https://youthrishon.com** (`www` is served by the same site). Do not provision another server or change providers without a new decision.
 
-> **Do not release `main` to this database yet.** Production does not run `main`. Since 2026-12-31 08:55 UTC it runs commit `d47ee0b` (branch `feature/remove-private-summaries`, remove private summaries), which is one commit on top of `266e8fb` (in `main`) and is itself not in `main`. Its migration `0005_drop_personal_notes` uses the same revision id as `main`'s `0005_volunteer_participation`. The database records `0005`, so Alembic run from `main` would treat `main`'s 0005 as already applied and skip it: the `volunteer_participation` table would never be created. `main` also still has the private-summary code, whose table has been dropped. The two histories have to be reconciled first, by an owner decision.
+> **Before the next release (2027-01-02).** Production runs commit `d47ee0b` (private summaries removed), at migration `0005_drop_personal_notes`. `main` contains that commit, and its later migrations follow it as `0006` to `0013` (D-106). The upgrade from production's schema was tested on a local database, not on production. A release needs the owner's approval and a verified backup.
 
 This file replaces the earlier App Platform plan (D-87). That plan is in git history (`git show e9869a3^:docs/DEPLOYMENT.md`).
 
@@ -26,7 +26,7 @@ State of production at 2026-12-31, after the 08:55 UTC release.
 | Deployed API code | Verified 2026-12-31 | `app/`, `migrations/`, `alembic.ini` and `requirements.txt` in `/opt/mda` match `d47ee0b` by SHA-256 (command in 4.3). |
 | Deployed frontend build | Verified 2026-12-31 | `/opt/mda/web` matches a build of `d47ee0b` file for file, apart from the macOS files in the next row. Published 08:54 UTC. |
 | macOS `._*` files in the web root | Open 2026-12-31 | Copied with the build and publicly served (`/._index.html` → 200). `scripts/build-release.sh` leaves them out. |
-| `main` compared with production | Open 2026-12-31 | `main` has migrations up to 0012 and none of them after 0004 is applied. See the warning above. |
+| `main` compared with production | Reconciled 2027-01-02 | `main` contains the production commit; migrations `0006` to `0013` are not yet applied. See the note above. |
 | Database | Verified 2026-12-31 | Aiven, PostgreSQL 18.7, alembic `0005` (`drop_personal_notes`). No `personal_notes` table. An active admin exists. No local PostgreSQL is running. |
 | Release marker | Open 2026-12-31 | No `/opt/mda/RELEASE`: the release script (section 6) has not been used on this server. |
 | Email provider | Verified 2026-12-31 | `MDA_EMAIL_MODE=resend`, API key and sender address are set, and the Resend code is deployed. |
@@ -123,7 +123,7 @@ All of these are on `main` (checked 2026-12-31).
 | Script | What it does | Limits |
 |---|---|---|
 | `scripts/build-release.sh` | Builds one commit (backend, migrations, frontend) into a `.tar.gz` with a checksum. Runs on the Mac. | Needs Node and npm. |
-| `deploy/droplet/deploy-release.sh` | Preflight, backup, deploy and rollback on the Droplet (section 6). | Stops at preflight today: the database is at `0005` and it expects `0004`. |
+| `deploy/droplet/deploy-release.sh` | Preflight, backup, deploy and rollback on the Droplet (section 6). | Expects the database at `0005`, where production is. |
 | `deploy/droplet/install-worker.sh` | Creates the `mda-worker` unit from the `mda-api` unit. | Leaves an existing unit alone unless `FORCE=1`. |
 | `deploy/droplet/deploy-auto-open.sh` | The 2026-11-28 release script. | Obsolete; see the note in that release's section. |
 | `scripts/droplet-audit.sh` | Read-only server check. | Its database section reads a local PostgreSQL, so it prints nothing now that the database is on Aiven. Use 4.4. |
@@ -241,7 +241,7 @@ curl -sI https://youthrishon.com/sw.js | grep -i '^cache-control'
 
 Update this list from the section 4 output, not from older documents.
 
-1. **Reconcile `main` with production.** Open (2026-12-31). Bring the private-summaries removal into `main` and settle the two `0005` migrations. Whatever is chosen has to work on a database that already records `0005`, has no `personal_notes` table and has no `volunteer_participation` table. The label D-104 is also used twice: `docs/DECISIONS.md` gives it to the OpenRouter testing model.
+1. **Reconcile `main` with production.** Done in the repository (2027-01-02, D-106). Not yet released.
 2. **Worker running.** Verified 2026-12-31.
 3. **Current `main` on the server.** Open (2026-12-31). Blocked by item 1.
 4. **Email mode `resend` on the server.** Verified 2026-12-31.
@@ -339,7 +339,7 @@ The database is not touched; dates that were created automatically, and template
 
 ## 6. Releasing new code
 
-> **Blocked (2026-12-31)** until checklist item 1 is done. Preflight stops with `migration revision is 0005, expected 0004`, which is correct. Do not set `EXPECTED_MIGRATION=0005` for an artifact built from `main`.
+> The first release from `0005` runs migrations `0006` to `0013`. `0011` drops the `volunteer_participation` table that `0006` fills, so the published-seat history is not carried over (D-97).
 
 A release is one commit, built on the Mac and installed by `deploy/droplet/deploy-release.sh`. Production changes need the owner's approval.
 
@@ -431,17 +431,17 @@ The worker (`app.notifications.worker`, service `mda-worker`) opens registration
 | 0002 | password reset tokens, Google identities, OAuth attempt states | yes | yes |
 | 0003 | password_hash nullable, first `sso_signups` table | yes | yes |
 | 0004 | corrective: one draft per Google identity, drops `used_at`, downgrade refused while password-less accounts exist | yes | yes |
-| 0005 `drop_personal_notes` | drops `personal_notes`; downgrade recreates the table empty | **no** | yes (2026-12-31, current revision) |
-| 0005 `volunteer_participation` | permanent participation history | yes | no |
-| 0006 to 0011 | schedule proposals, shift exceptions, card notes, proposal versions, confirmed attendance, review workflow | yes | no |
-| 0012 | Remember Me: `sessions.remember`, `sessions.expires_at`, `oauth_states.remember` | yes | no |
+| 0005 `drop_personal_notes` | drops `personal_notes`; downgrade recreates the table empty | yes | yes (2026-12-31, current revision) |
+| 0006 | `volunteer_participation`: participation history from published schedules | yes | no |
+| 0007 to 0012 | schedule proposals, shift exceptions, card notes, proposal versions, confirmed attendance, review workflow | yes | no |
+| 0013 | Remember Me: `sessions.remember`, `sessions.expires_at`, `oauth_states.remember` | yes | no |
 
 0003 is never edited again; a database that ran the earlier 0003 is upgraded by 0004, so no database has to be
 recreated. To roll forward, follow section 6, including its warning.
 
 **Rollback:** do not run a schema downgrade as a routine step.
 - These notes describe the revisions on `main`.
-- Downgrade of 0012 only drops three columns. Existing sessions fall back to 30 days of inactivity; nothing is
+- Downgrade of 0013 only drops three columns. Existing sessions fall back to 30 days of inactivity; nothing is
   deleted or revoked.
 - Downgrade of 0004 (and anything below it) is refused while any account has no password. The refusal happens before
   anything is changed, and the transaction is rolled back. It is refused on purpose: restoring NOT NULL would mean
