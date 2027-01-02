@@ -1,0 +1,13 @@
+# 03:00 Asia/Jerusalem, including daylight saving time. Verify on the server before enabling:
+#   systemd-analyze calendar "*-*-* 03:00:00 Asia/Jerusalem"
+[Unit]
+Description=Nightly MDA database backup at 03:00 Asia/Jerusalem
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 Asia/Jerusalem
+Persistent=true
+AccuracySec=1min
+Unit=mda-backup.service
+
+[Install]
+WantedBy=timers.target
