@@ -1,0 +1,30 @@
+# Nightly encrypted database backup. NOT INSTALLED: Phase 1 prototype (see docs/PRODUCTION_BACKUP_DESIGN.md).
+# Install only after the approvals in section 9 of the design and the Phase 3 checks.
+[Unit]
+Description=MDA database backup (pg_dump, age, verified upload to Cloudflare R2)
+Wants=network-online.target postgresql.service
+After=network-online.target postgresql.service
+OnFailure=mda-backup-alert.service
+
+[Service]
+Type=oneshot
+User=mda-backup
+Group=mda-backup
+EnvironmentFile=/etc/mda-backup/backup.env
+WorkingDirectory=/opt/mda-backup
+ExecStart=/usr/bin/python3 -m mda_backup backup --kind nightly
+# Plaintext lives only in this tmpfs directory. It is removed when the unit stops, even after a failure.
+RuntimeDirectory=mda-backup
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=no
+TimeoutStartSec=45min
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+# Hardening: the job needs only the database (via pgpass), the bucket, and its two directories.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/backups/mda-pg /run/mda-backup
+Environment=HOME=/var/lib/mda-backup

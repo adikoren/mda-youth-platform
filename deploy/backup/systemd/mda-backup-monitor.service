@@ -1,0 +1,10 @@
+# Missed-backup and usage check. Install on a DIFFERENT machine from the Droplet (for example the owner's
+# workstation or another scheduler) so that it still reports when the server is down. It needs a
+# list-only R2 token, never the backup token. Exit status 2 = critical, 1 = warning.
+[Unit]
+Description=MDA backup freshness and usage check (reads object names in R2 only)
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/mda-backup/monitor.env
+ExecStart=/usr/bin/python3 -m mda_backup monitor --with-usage

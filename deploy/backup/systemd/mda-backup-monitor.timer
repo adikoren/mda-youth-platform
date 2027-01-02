@@ -1,0 +1,9 @@
+[Unit]
+Description=Hourly MDA backup freshness check (run off the production host)
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

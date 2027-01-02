@@ -29,6 +29,7 @@ backups/
 # SQL files are dumps unless they are project scripts or migrations.
 *.sql
 !backend/scripts/*.sql
+!deploy/backup/tests/fixtures/synthetic_seed.sql
 
 # --- Python ---
 __pycache__/

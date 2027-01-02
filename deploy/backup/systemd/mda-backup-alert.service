@@ -1,0 +1,8 @@
+# Runs when mda-backup.service fails. Writes a critical journal entry. The owner's alert channel is an
+# open decision (design section 8); until it is chosen, this line is the only signal on the server.
+[Unit]
+Description=Alert: MDA database backup failed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/logger -t mda-backup -p daemon.crit "MDA nightly database backup FAILED; see journalctl -u mda-backup"
