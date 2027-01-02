@@ -3,12 +3,14 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { AuthProvider, isManager, useAuth } from "./auth";
 import { ForgotPassword, Login, Pending, ResetPassword, Signup } from "./pages/Auth";
+import { SsoSignup } from "./pages/SsoSignup";
 import { History, Home, RegisterDay, ScheduleView } from "./pages/Volunteer";
 import { ScheduleDaysPage } from "./pages/ScheduleDays";
 import { BoardPage, ManageHub, SignupApprovals, TraineeDay, TraineesEntry } from "./pages/manage/Manage";
+import { AttendancePage, PendingAttendance } from "./pages/manage/Attendance";
 import { ProfilePage } from "./pages/Profile";
 import { AccountPage } from "./pages/AccountPage";
-import { JournalPage, MentorHome, NotesPage, NotificationsHelp, OfflineHome } from "./pages/Journal";
+import { JournalPage, MentorHome, NotificationsHelp, OfflineHome } from "./pages/Journal";
 import { AdminAudit, AdminCalendar, AdminOutbox, AdminUsers, YouthManager } from "./pages/admin/Admin";
 
 // Old youth-manager addresses now live under the unified management area; day-specific links keep their day.
@@ -49,6 +51,7 @@ function App() {
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/signup" element={<Signup />} />
+      <Route path="/signup/google" element={<SsoSignup />} />
       <Route path="/forgot" element={<ForgotPassword />} />
       <Route path="/reset" element={<ResetPassword />} />
       <Route path="/pending" element={<Pending />} />
@@ -60,7 +63,6 @@ function App() {
       <Route path="/journal" element={<Guard><JournalPage /></Guard>} />
       <Route path="/journal/:traineeId" element={<Guard><JournalPage /></Guard>} />
       <Route path="/mentor" element={<Guard><MentorHome /></Guard>} />
-      <Route path="/notes" element={<Guard><NotesPage /></Guard>} />
       <Route path="/notifications" element={<Guard><NotificationsHelp /></Guard>} />
       <Route path="/people/:userId" element={<Guard><ProfilePage /></Guard>} />
       <Route path="/profile" element={<Guard><AccountPage /></Guard>} />
@@ -71,6 +73,8 @@ function App() {
       <Route path="/manage/trainees" element={<Guard need="staff"><TraineesEntry /></Guard>} />
       <Route path="/manage/trainees/day/:weekday" element={<Guard need="staff"><TraineeDayRoute /></Guard>} />
       <Route path="/manage/signups" element={<Guard need="manager"><SignupApprovals /></Guard>} />
+      <Route path="/manage/attendance" element={<Guard need="manager"><PendingAttendance /></Guard>} />
+      <Route path="/manage/attendance/:shiftId" element={<Guard need="manager"><AttendancePage /></Guard>} />
       <Route path="/manage/:dayId" element={<Guard need="manager"><BoardPage /></Guard>} />
       <Route path="/youth" element={<Navigate to="/manage" replace />} />
       <Route path="/youth/managers" element={<Navigate to="/manage" replace />} />

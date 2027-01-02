@@ -72,20 +72,6 @@ class ExtensionIn(BaseModel):
     hours: int = Field(default=12, ge=1, le=72)
 
 
-class NoteIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    content: str = Field(min_length=1, max_length=4000)
-    shared: bool = False
-    shift_id: uuid.UUID | None = None
-
-
-class NoteUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    content: str | None = Field(default=None, max_length=4000)
-    shared: bool | None = None
-    expected_version: int
-
-
 def _ride_out(ride) -> dict:
     return {"id": str(ride.id), "seq": ride.seq, "trainee_id": str(ride.trainee_id), "shift_id": str(ride.shift_id),
             "description": ride.description, "description_version": ride.description_version,
@@ -196,30 +182,6 @@ def revoke(ext_id: uuid.UUID, actor: Actor = Depends(get_active_actor), db: Sess
            now: datetime = Depends(now_dep)):
     service.revoke_extension(db, actor, ext_id, now)
     return {"ok": True}
-
-
-@router.get("/journal/trainees/{trainee_id}/notes")
-def trainee_notes(trainee_id: uuid.UUID, actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db),
-                  now: datetime = Depends(now_dep)):
-    return service.notes_for_reader(db, actor, trainee_id, now)
-
-
-@router.get("/notes")
-def notes(actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db)):
-    return service.my_notes(db, actor)
-
-
-@router.post("/notes", status_code=201)
-def create_note(body: NoteIn, actor: Actor = Depends(get_active_actor), db: Session = Depends(get_db),
-                now: datetime = Depends(now_dep)):
-    return service._note_out(service.create_note(db, actor, body.content, body.shared, body.shift_id, now))
-
-
-@router.put("/notes/{note_id}")
-def update_note(note_id: uuid.UUID, body: NoteUpdate, actor: Actor = Depends(get_active_actor),
-                db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
-    return service._note_out(service.update_note(db, actor, note_id, body.content, body.shared,
-                                                 body.expected_version, now))
 
 
 @router.get("/me/notification-status")

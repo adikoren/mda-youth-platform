@@ -355,27 +355,6 @@ def test_progress_counts_server_rides_once_and_corrections_are_audited(world, cl
     assert next(p for p in crew if p["user_id"] == world.uid("thu_trainee"))["progress"]["ride_count"] == 1
 
 
-# ---------------- personal notes ----------------
-
-def test_personal_notes_privacy_and_sharing(world, clock, evening, db):
-    clock.set(at(THU, "23:30"))
-    trainee = Client("thu.trainee@x.test")
-    private = trainee.post("/api/notes", {"content": "הרגשתי לחץ", "shared": False}).json()
-    mgr, admin, mentor = Client("thu.mgr@x.test"), Client("admin@x.test"), Client("thu.mentor@x.test")
-    url = f"/api/journal/trainees/{world.uid('thu_trainee')}/notes"
-    assert mgr.get(url).json() == []  # no hint that a private note exists
-    assert [n["content"] for n in admin.get(url).json()] == ["הרגשתי לחץ"]
-    assert mentor.get(url).status_code == 404
-    shared = trainee.put(f"/api/notes/{private['id']}", {"shared": True, "expected_version": 1}).json()
-    assert [n["content"] for n in mgr.get(url).json()] == ["הרגשתי לחץ"]
-    trainee.put(f"/api/notes/{private['id']}", {"shared": False, "expected_version": shared["version"]})
-    assert mgr.get(url).json() == []
-    # Note audit rows are admin-only; mentoring summaries are a different object.
-    vis = {v for (v,) in db.execute(select(AuditEvent.visibility).where(AuditEvent.object_type == "personal_note"))}
-    assert vis == {"admin_only"}
-    assert Client("thu.youth@x.test").post("/api/notes", {"content": "x"}).status_code == 403
-
-
 def test_notification_status_reports_no_phone_channel(world):
     assert Client("thu.trainee@x.test").get("/api/me/notification-status").json() == {"phone_channel_connected": False}
 

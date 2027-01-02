@@ -2,7 +2,7 @@
 
 Concurrency model: every draft mutation and every publication first locks the activity_days row
 (SELECT ... FOR UPDATE). That serialises edits of one date across all its slots and shifts, so
-cross-slot rules (same person twice in a shift, trainee reinforcement+evening) are checked against
+cross-slot rules (same person twice in a shift, restricted double shifts, D-91) are checked against
 a stable state. The unique constraint uq_assignment_person_shift is the database safety net.
 Capacity is informational only (soft warning)."""
 import uuid
@@ -232,16 +232,11 @@ def _check_assignable_user(db: Session, user_id: uuid.UUID) -> str:
     return level
 
 
-def _check_trainee_conflict(db: Session, draft: ScheduleVersion, shift: Shift, user_id: uuid.UUID, level: str) -> None:
-    """HARD BLOCK: a trainee may not be in both reinforcement and evening of one date/version."""
-    if level != "trainee" or shift.kind not in ("reinforcement", "evening"):
-        return
-    other_kind = "evening" if shift.kind == "reinforcement" else "reinforcement"
-    clash = db.scalar(select(Assignment.id).join(Shift, Shift.id == Assignment.shift_id).where(
-        Assignment.version_id == draft.id, Assignment.user_id == user_id, Shift.kind == other_kind,
-        Shift.activity_day_id == shift.activity_day_id))
-    if clash is not None:
-        raise conflict("trainee_reinforcement_evening", "חניך לא יכול להיות משובץ גם בתגבור וגם בערב באותו יום")
+def _check_double_shift(db: Session, day: ActivityDay, draft: ScheduleVersion, shift: Shift, user_id: uuid.UUID) -> None:
+    """HARD BLOCK (D-91): reinforcement + evening, or Saturday morning + evening, for any volunteer, unless the
+    responsible manager approved that volunteer for that date and pair (app/scheduling/exceptions.py)."""
+    from app.scheduling.exceptions import check_double_shift
+    check_double_shift(db, day, draft.id, shift, user_id)
 
 
 def _ensure_in_pool(db: Session, actor: Actor, day: ActivityDay, shift: Shift, user_id: uuid.UUID, now: datetime) -> None:
@@ -252,17 +247,27 @@ def _ensure_in_pool(db: Session, actor: Actor, day: ActivityDay, shift: Shift, u
 
 def assign(db: Session, actor: Actor, slot_key: uuid.UUID, user_id: uuid.UUID, now: datetime) -> Assignment:
     day, draft = _begin_edit(db, actor, _slot_day_id(db, slot_key), now)
-    slot = _draft_slot(db, draft, slot_key)
+    a = _assign_locked(db, actor, day, draft, _draft_slot(db, draft, slot_key), user_id, now)
+    record(db, actor_id=actor.user_id, action="draft_assign", object_type="schedule_version", object_id=draft.id,
+           now=now, meta={"user": str(user_id), "slot_key": str(slot_key)})
+    db.commit()
+    return a
+
+
+def _assign_locked(db: Session, actor: Actor, day: ActivityDay, draft: ScheduleVersion, slot: AmbulanceSlot,
+                   user_id: uuid.UUID, now: datetime) -> Assignment:
+    """Every assignment rule, without committing. Caller holds the day lock (and commits once, e.g. an applied
+    proposal: all or nothing)."""
     if slot.status != "active":
         raise conflict("slot_cancelled", "האמבולנס מבוטל בטיוטה")
     shift = _shift(db, slot.shift_id)
-    level = _check_assignable_user(db, user_id)
+    _check_assignable_user(db, user_id)
     existing = db.scalar(select(Assignment).where(Assignment.version_id == draft.id, Assignment.shift_id == shift.id,
                                                   Assignment.user_id == user_id))
     if existing is not None:
         raise conflict("already_in_shift", "המתנדב כבר משובץ באמבולנס אחר במשמרת זו. אפשר להעביר אותו",
                        {"assignment_id": str(existing.id)})
-    _check_trainee_conflict(db, draft, shift, user_id, level)
+    _check_double_shift(db, day, draft, shift, user_id)
     _ensure_in_pool(db, actor, day, shift, user_id, now)
     a = Assignment(version_id=draft.id, shift_id=shift.id, slot_id=slot.id, user_id=user_id, created_at=now,
                    created_by_id=actor.user_id)
@@ -272,9 +277,6 @@ def assign(db: Session, actor: Actor, slot_key: uuid.UUID, user_id: uuid.UUID, n
     except IntegrityError:
         db.rollback()
         raise conflict("already_in_shift", "המתנדב כבר משובץ במשמרת זו")
-    record(db, actor_id=actor.user_id, action="draft_assign", object_type="schedule_version", object_id=draft.id,
-           now=now, meta={"user": str(user_id), "slot_key": str(slot_key)})
-    db.commit()
     return a
 
 
@@ -549,8 +551,69 @@ def set_boarding(db: Session, actor: Actor, day_id: uuid.UUID, entries: list[tup
                  now: datetime) -> None:
     """Replaces the date's boarding order (סדר עלייה) in the working copy. entries are (user_id, shift_id) in
     boarding order. Only trainees, only evening or reinforcement shifts of this date, no duplicates. Being on
-    the list is scheduled participation; it does not assign an ambulance."""
+    the list is scheduled participation. Trainee seats are then rebuilt from the order (D-88)."""
     day, draft = _begin_edit(db, actor, day_id, now)
+    _set_boarding_locked(db, day, draft, entries)
+    _seat_trainees_from_boarding(db, actor, day, draft, now)
+    record(db, actor_id=actor.user_id, action="draft_boarding", object_type="schedule_version", object_id=draft.id,
+           now=now, meta={"count": len(entries)})
+    db.commit()
+
+
+def _seat_trainees_from_boarding(db: Session, actor: Actor, day: ActivityDay, draft: ScheduleVersion,
+                                 now: datetime) -> int:
+    """D-88: the boarding order decides trainee seats. Every trainee seat in the evening and reinforcement shifts is
+    rebuilt from the order, top first: regular evening ambulances (by number), then ambulances with an operating
+    volunteer (by start time), then reinforcement ambulances (D-70 boarding priority). A trainee takes the first
+    active ambulance with a free place in a shift whose pool they are in; mentors and youth volunteers keep their
+    seats and their places count against capacity. Trainees left without a seat stay on the order (seated trainees
+    stay on it too), and each entry's shift follows the seat they got. Every seat goes through _assign_locked, so
+    all assignment rules run. Caller holds the day lock and commits. Returns the number of trainees seated."""
+    shifts = {s.kind: s for s in day_shifts(db, day.id)}
+    kinds = [k for k in ("evening", "reinforcement") if k in shifts]
+    shift_ids = [shifts[k].id for k in kinds]
+    if not shift_ids:
+        return 0
+    trainees = set(db.scalars(select(Assignment.user_id).where(
+        Assignment.version_id == draft.id, Assignment.shift_id.in_(shift_ids))))
+    trainees = {u for u in trainees if current_level(db, u) == "trainee"}
+    if trainees:
+        db.execute(delete(Assignment).where(Assignment.version_id == draft.id, Assignment.shift_id.in_(shift_ids),
+                                            Assignment.user_id.in_(trainees)))
+        db.flush()
+    slots = list(db.scalars(select(AmbulanceSlot).where(AmbulanceSlot.version_id == draft.id,
+                                                        AmbulanceSlot.shift_id.in_(shift_ids),
+                                                        AmbulanceSlot.status == "active")))
+    evening = shifts.get("evening")
+
+    def priority(sl: AmbulanceSlot) -> tuple:
+        if evening is not None and sl.shift_id == evening.id:
+            return (0, sl.ordinal, time.min) if sl.operator_user_id is None else (1, 0, sl.operator_start or time.min)
+        return (2, sl.ordinal, time.min)
+
+    slots.sort(key=lambda sl: (priority(sl), sl.ordinal))
+    used = dict(db.execute(select(Assignment.slot_id, func.count()).where(Assignment.version_id == draft.id)
+                           .group_by(Assignment.slot_id)).all())
+    free = {sl.id: sl.capacity - used.get(sl.id, 0) for sl in slots}
+    pools = shift_pools(db, day, list(shifts.values()))
+    seated = 0
+    entries = list(db.scalars(select(BoardingEntry).where(BoardingEntry.version_id == draft.id)
+                              .order_by(BoardingEntry.position)))
+    for entry in entries:
+        slot = next((sl for sl in slots if free[sl.id] > 0 and entry.user_id in pools[sl.shift_id]), None)
+        if slot is None:
+            continue
+        _assign_locked(db, actor, day, draft, slot, entry.user_id, now)
+        free[slot.id] -= 1
+        entry.shift_id = slot.shift_id
+        seated += 1
+    db.flush()
+    return seated
+
+
+def _set_boarding_locked(db: Session, day: ActivityDay, draft: ScheduleVersion,
+                         entries: list[tuple[uuid.UUID, uuid.UUID]]) -> None:
+    """Every boarding-order rule, without committing. Caller holds the day lock."""
     shifts = {s.id: s for s in day_shifts(db, day.id)}
     seen: set[uuid.UUID] = set()
     for user_id, shift_id in entries:
@@ -565,9 +628,6 @@ def set_boarding(db: Session, actor: Actor, day_id: uuid.UUID, entries: list[tup
     db.flush()
     for position, (user_id, shift_id) in enumerate(entries, start=1):
         db.add(BoardingEntry(version_id=draft.id, shift_id=shift_id, user_id=user_id, position=position))
-    record(db, actor_id=actor.user_id, action="draft_boarding", object_type="schedule_version", object_id=draft.id,
-           now=now, meta={"count": len(entries)})
-    db.commit()
 
 
 def publish(db: Session, actor: Actor, day_id: uuid.UUID, draft_id: uuid.UUID, expected_edit_count: int,
@@ -594,14 +654,15 @@ def publish(db: Session, actor: Actor, day_id: uuid.UUID, draft_id: uuid.UUID, e
                        f"לא ניתן לפרסם: יש {pending} בקשות להרשמה שממתינות להחלטה. יש לאשר או לדחות כל בקשה לפני הפרסום",
                        {"pending": pending})
 
-    # Re-validate hard invariants on the whole draft (defence in depth beyond per-edit checks).
+    # Re-validate hard invariants on the whole draft (defence in depth beyond per-edit checks). Publishing is never
+    # an exception approval (D-91): every restricted combination needs its own approval.
     shifts = {s.id: s for s in day_shifts(db, day.id)}
-    for (user_id,) in db.execute(select(Assignment.user_id).where(Assignment.version_id == version.id)
-                                 .group_by(Assignment.user_id).having(func.count() > 1)).all():
-        kinds = {shifts[sid].kind for sid in db.scalars(select(Assignment.shift_id).where(
-            Assignment.version_id == version.id, Assignment.user_id == user_id))}
-        if {"reinforcement", "evening"} <= kinds and current_level(db, user_id) == "trainee":
-            raise conflict("trainee_reinforcement_evening", "חניך משובץ גם בתגבור וגם בערב — יש לתקן לפני פרסום")
+    from app.scheduling.exceptions import PAIR_TEXT, unapproved_combinations
+    missing = unapproved_combinations(db, day, version.id)
+    if missing:
+        user_id, pair = missing[0]
+        raise conflict("double_shift_needs_approval", PAIR_TEXT[pair] + " — יש לתקן או לאשר לפני פרסום",
+                       {"pair": pair, "user_id": str(user_id), "count": len(missing)})
 
     previous_id = day.latest_published_version_id
     if previous_id is not None:
@@ -613,6 +674,7 @@ def publish(db: Session, actor: Actor, day_id: uuid.UUID, draft_id: uuid.UUID, e
     day.latest_published_version_id = version.id
     day.row_version += 1
     db.flush()
+    # Publication records no participation: only confirmed attendance does (D-97).
 
     sent = _publication_notifications(db, day, shifts, previous_id, version, now)
     _resolve_attentions_after_publish(db, shifts, version.id, now)
@@ -651,11 +713,23 @@ def _day_schedule_changed(shifts, new_people, old_people, new_slots, old_slots) 
     return False
 
 
+def _crews(people_map: dict) -> dict:
+    """slot_key -> set of people seated there (boarding-only places excluded)."""
+    out: dict = {}
+    for uid, where in people_map.items():
+        if where != BOARDING:
+            out.setdefault(where, set()).add(uid)
+    return out
+
+
 def _publication_notifications(db: Session, day: ActivityDay, shifts: dict, previous_id, version, now) -> int:
-    """Recipients of a publication (decision 2026-10-16, supersedes the 2026-10-12 'affected shift only' rule):
-    every volunteer assigned to the date's schedule in the new version, every volunteer waiting for that date
-    (the derived pool minus the assigned, the same list the manager board shows), and every volunteer removed
-    from it. Removed people get 'unassigned'. Only called from publish(), so draft edits never notify.
+    """Recipients of a publication.
+    First publication: every volunteer scheduled on the date and every volunteer waiting for it (the derived pool
+    minus the scheduled, the list the manager board shows).
+    Republication (D-62, revised 2026-12-05): only volunteers affected by the change — added ('assigned'),
+    removed ('unassigned'), moved to another ambulance or between an ambulance and the boarding order, or whose
+    ambulance's crew changed ('changed'), and people waiting for a shift that gained an ambulance ('new_ambulance').
+    Everyone else on the date is not notified. Only called from publish(), so draft edits never notify.
     Deduplicated per person per publication (dedup key = version + user), so a retried publish adds nothing and
     a later publication notifies again."""
     new_people, new_slots = _snapshot(db, version.id)
@@ -676,15 +750,27 @@ def _publication_notifications(db: Session, day: ActivityDay, shifts: dict, prev
         if first:
             waiting_change = "published_waiting"
         else:
-            waiting_change = "waiting_new_ambulance" if new_slot_keys else "waiting"
+            waiting_change = "waiting_new_ambulance"  # republications: see below
         for uid in added:
             changes.setdefault(uid, []).append((shift.kind, "assigned"))
         for uid in removed:
             changes.setdefault(uid, []).append((shift.kind, "unassigned"))
+        if first:
+            for uid in set(new_map) - added:
+                changes.setdefault(uid, []).append((shift.kind, "changed"))
+            for uid in waiting:
+                changes.setdefault(uid, []).append((shift.kind, waiting_change))
+            continue
+        old_crews, new_crews = _crews(old_map), _crews(new_map)
         for uid in set(new_map) - added:
-            changes.setdefault(uid, []).append((shift.kind, "changed"))
-        for uid in waiting:
-            changes.setdefault(uid, []).append((shift.kind, waiting_change))
+            where = new_map[uid]
+            moved = old_map[uid] != where
+            crew_changed = where != BOARDING and new_crews.get(where, set()) != old_crews.get(where, set())
+            if moved or crew_changed:
+                changes.setdefault(uid, []).append((shift.kind, "changed"))
+        if new_slot_keys:  # a new ambulance is a new chance for the people still waiting
+            for uid in waiting:
+                changes.setdefault(uid, []).append((shift.kind, "waiting_new_ambulance"))
 
     if not changes:
         return 0

@@ -8,8 +8,8 @@ import { Shell, errorText } from "../ui";
 // Hebrew text for the reasons the Google callback can report back to the login screen.
 const GOOGLE_REASONS: Record<string, string> = {
   cancelled: "ההתחברות עם Google בוטלה.",
-  not_linked: "החשבון הזה קיים, אבל לא מקושר ל-Google. התחברו עם מייל וסיסמה, ואז קשרו את Google מהפרופיל.",
-  no_account: "אין חשבון מקושר לכתובת הזו. אפשר להירשם בטופס ההרשמה, והאחראי יאשר את הבקשה.",
+  existing_account: "כבר יש חשבון עם כתובת המייל הזו. התחברו עם מייל וסיסמה, ואז קשרו את Google מהפרופיל.",
+  already_linked: "לחשבון הזה כבר מקושר חשבון Google אחר.",
   account_inactive: "החשבון אינו פעיל.",
   email_not_verified: "כתובת המייל ב-Google לא אומתה.",
   state_invalid: "ההתחברות פגה או כבר נוצלה. נסו שוב.",
@@ -30,6 +30,7 @@ export function Login() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [googleOn, setGoogleOn] = useState(false);
+  const [remember, setRemember] = useState(true); // "זכור אותי": on by default; the server sets the lifetime
   const googleReason = params.get("google") === "error" ? params.get("reason") ?? "" : "";
 
   useEffect(() => {
@@ -40,7 +41,7 @@ export function Login() {
     e.preventDefault();
     setBusy(true);
     try {
-      await api.post("/api/auth/login", { email, password });
+      await api.post("/api/auth/login", { email, password, remember });
       await refresh();
       nav("/");
     } catch (err) {
@@ -64,9 +65,16 @@ export function Login() {
         </label>
         {error && <div className="error">{error}</div>}
         {googleReason && <div className="error" role="alert">{GOOGLE_REASONS[googleReason] ?? "ההתחברות עם Google נכשלה."}</div>}
+        <label className="remember">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+          זכור אותי
+        </label>
         <button className="btn primary" disabled={busy}>כניסה</button>
         {googleOn && (
-          <a className="btn block" href="/api/auth/google/start">התחברות עם Google</a>
+          <>
+            <a className="btn block" href={`/api/auth/google/start?remember=${remember ? 1 : 0}`}>התחברות עם Google</a>
+            <div className="muted">חשבון שנרשם עם Google נכנס רק עם Google.</div>
+          </>
         )}
         <div className="muted"><Link to="/forgot">שכחתי סיסמה</Link></div>
         <div className="muted">אין לך חשבון? <Link to="/signup">הרשמה</Link></div>
