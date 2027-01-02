@@ -20,6 +20,9 @@ class User(Base):
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="pending")
     requested_weekday: Mapped[int | None] = mapped_column(SmallInteger)  # signup hint only, grants nothing
+    # Set when the account switched to Google-only sign-in. A self-service reset is refused while it is set; an admin
+    # can send a reset, and a completed reset clears it again.
+    password_disabled_at: Mapped[datetime | None] = tstz(nullable=True)
     approved_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     approved_at: Mapped[datetime | None] = tstz(nullable=True)
     created_at: Mapped[datetime] = tstz()
@@ -196,6 +199,23 @@ class OAuthState(Base):
     purpose: Mapped[str] = mapped_column(String(16))  # "login" or "link"
     remember: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # carried to the session on login
     user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = tstz()
+    expires_at: Mapped[datetime] = tstz()
+    used_at: Mapped[datetime | None] = tstz(nullable=True)
+
+
+class GoogleSwitchOffer(Base):
+    """An offer, made during a Google sign-in, to turn an existing password account into a Google-only account. Only a
+    SHA-256 hash of the cookie token is stored. The offer is single use and expires quickly; it is deleted on decline."""
+
+    __tablename__ = "google_switch_offers"
+    __table_args__ = (Index("ix_google_switch_offers_expires_at", "expires_at"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    provider: Mapped[str] = mapped_column(String(16))
+    subject: Mapped[str] = mapped_column(String(255))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime] = tstz()
     expires_at: Mapped[datetime] = tstz()
     used_at: Mapped[datetime | None] = tstz(nullable=True)

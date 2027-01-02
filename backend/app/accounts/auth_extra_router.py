@@ -132,6 +132,13 @@ def google_callback(code: str = "", state: str = "", error: str = "", db: Sessio
         return back_with(exc.reason)
     if outcome.purpose == "link":
         return RedirectResponse(f"{base}/profile?google=linked", status_code=302)
+    if outcome.purpose == "switch_offer":
+        # An existing password account has this verified Google email. The person chooses on the next page; nothing
+        # changes and nobody is signed in until they confirm.
+        response = RedirectResponse(f"{base}/switch-google", status_code=302)
+        response.set_cookie(SWITCH_COOKIE, outcome.offer_token, max_age=get_settings().switch_offer_minutes * 60,
+                            httponly=True, secure=get_settings().cookie_secure, samesite="lax", path="/")
+        return response
     if outcome.purpose == "signup":
         # New Google identity: the person chooses a weekday on the next page. The cookie is short-lived; the draft
         # behind it is single use and is replaced on every new sign-in.
@@ -143,6 +150,62 @@ def google_callback(code: str = "", state: str = "", error: str = "", db: Sessio
     _issue_session(db, response, outcome.user, now, remember=outcome.remember)
     record(db, actor_id=outcome.user.id, action="login_google", object_type="user", object_id=outcome.user.id, now=now)
     db.commit()
+    return response
+
+
+# ---- Switch an existing password account to Google-only sign-in (offered during a Google sign-in) ----
+
+SWITCH_COOKIE = "mda_switch_offer"
+SWITCH_INVALID = ("offer_invalid", "ההצעה פגה או כבר נוצלה. התחברו שוב עם Google.")
+
+
+def _offer_for_request(db: Session, request: Request, now: datetime):
+    token = request.cookies.get(SWITCH_COOKIE)
+    if not token:
+        return None, None
+    return token, google.open_offer(db, token, now)
+
+
+@router.get("/google/switch")
+def google_switch_details(request: Request, db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
+    """The account the open offer is for (only the address that Google just verified)."""
+    _, offer = _offer_for_request(db, request, now)
+    if offer is None:
+        raise not_found("offer_not_found", SWITCH_INVALID[1])
+    user = db.get(User, offer.user_id)
+    return {"email": user.email, "full_name": user.full_name}
+
+
+@router.post("/google/switch/confirm")
+def google_switch_confirm(request: Request, db: Session = Depends(get_db), now: datetime = Depends(now_dep)):
+    """Yes: the account moves to Google-only sign-in and the person is signed in. No password is asked for: the
+    Google sign-in that created the offer is the proof."""
+    token = request.cookies.get(SWITCH_COOKIE)
+    if not token:
+        raise AppError(400, *SWITCH_INVALID)
+    try:
+        user = google.confirm_switch(db, token, now)
+    except google.GoogleError as exc:
+        if exc.reason == "identity_in_use":
+            raise conflict("identity_in_use", "חשבון Google זה כבר משויך לחשבון אחר.") from None
+        if exc.reason == "already_linked":
+            raise conflict("already_linked", "לחשבון הזה כבר מקושר חשבון Google אחר.") from None
+        raise AppError(400, *SWITCH_INVALID) from None
+    response = JSONResponse({"status": user.status})
+    response.delete_cookie(SWITCH_COOKIE, path="/")
+    _issue_session(db, response, user, now)
+    record(db, actor_id=user.id, action="login_google", object_type="user", object_id=user.id, now=now)
+    db.commit()
+    return response
+
+
+@router.post("/google/switch/decline")
+def google_switch_decline(request: Request, db: Session = Depends(get_db)):
+    token = request.cookies.get(SWITCH_COOKIE)
+    if token:
+        google.decline_offer(db, token)
+    response = JSONResponse({"ok": True})
+    response.delete_cookie(SWITCH_COOKIE, path="/")
     return response
 
 

@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "
 import { AuthProvider, isManager, useAuth } from "./auth";
 import { ForgotPassword, Login, Pending, ResetPassword, Signup } from "./pages/Auth";
 import { SsoSignup } from "./pages/SsoSignup";
+import { SwitchGoogle } from "./pages/SwitchGoogle";
 import { History, Home, RegisterDay, ScheduleView } from "./pages/Volunteer";
 import { ScheduleDaysPage } from "./pages/ScheduleDays";
 import { BoardPage, ManageHub, SignupApprovals, TraineeDay, TraineesEntry } from "./pages/manage/Manage";
@@ -52,6 +53,7 @@ function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/signup" element={<Signup />} />
       <Route path="/signup/google" element={<SsoSignup />} />
+      <Route path="/switch-google" element={<SwitchGoogle />} />
       <Route path="/forgot" element={<ForgotPassword />} />
       <Route path="/reset" element={<ResetPassword />} />
       <Route path="/pending" element={<Pending />} />

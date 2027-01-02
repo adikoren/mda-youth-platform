@@ -46,6 +46,19 @@ def request_reset(db: Session, email: str, ip: str, now: datetime) -> PendingRes
     # a person chooses a password. Inactive accounts never get one.
     if user is None or user.status == "inactive":
         return None
+    # An account that switched to Google-only sign-in cannot reset its password itself. Only an admin can send a reset
+    # (create_admin_reset), and completing that reset turns the password back on.
+    if user.password_disabled_at is not None:
+        return None
+    return _new_link(db, user, now)
+
+
+def create_admin_reset(db: Session, user: User, now: datetime) -> PendingReset:
+    """A reset link started by an admin. Allowed for any active account, including one that switched to Google-only."""
+    return _new_link(db, user, now)
+
+
+def _new_link(db: Session, user: User, now: datetime) -> PendingReset:
     # A new request replaces any earlier unused link for this account.
     db.execute(update(PasswordReset).where(PasswordReset.user_id == user.id, PasswordReset.used_at.is_(None))
                .values(used_at=now))
@@ -107,6 +120,7 @@ def reset_password(db: Session, token: str, new_password: str, now: datetime) ->
         return token_status(db, token, now)
     user = db.get(User, user_id)
     user.password_hash = hash_password(new_password)
+    user.password_disabled_at = None  # a completed reset turns the password back on (after an admin's reset)
     # Every session and every other outstanding link for this account stops working.
     db.execute(update(AuthSession).where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
                .values(revoked_at=now))

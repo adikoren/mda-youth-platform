@@ -107,12 +107,26 @@ Enabled only when `MDA_GOOGLE_CLIENT_ID` and `MDA_GOOGLE_CLIENT_SECRET` are set.
 2. **New identity, address not registered:** a registration draft (`sso_signups`) is created for 15 minutes
    (`MDA_SSO_DRAFT_MINUTES`). The person chooses a weekday and gives a phone number, then waits for manager approval,
    as for every registration. There is at most one draft per Google identity. Each new sign-in replaces it and its cookie.
-3. **New identity, address already registered:** nothing is created or linked. The answer says to sign in with the
-   password and link Google from the profile.
+3. **New identity, address already registered:** nothing is created or linked. If the account is active and has a
+   password, the person is offered the switch to Google-only sign-in (below). Otherwise the answer says to sign in with
+   the password and link Google from the profile; an inactive account is refused.
 
 **Linking an existing account.** From the profile, the person enters the password again (re-authentication), then
 completes the Google step. One Google identity per account. A Google account already linked elsewhere is refused.
 Linking never happens from an email match.
+
+**Switching a password account to Google-only sign-in (D-109).** During a Google sign-in whose verified address
+belongs to an active password account, the person is asked on `/switch-google` whether to switch. The offer is kept in
+`google_switch_offers` (hashed one-time token in the cookie `mda_switch_offer`, lifetime `MDA_SWITCH_OFFER_MINUTES`,
+default 15). Nothing changes until the person confirms; no password is asked for, because the Google sign-in is the
+proof. On confirm, in one transaction: the Google identity is linked, `password_hash` is cleared,
+`users.password_disabled_at` is set, all sessions and open reset links of the account are ended, the audit log gets
+`password_switched_to_google`, and the person is signed in. Decline discards the offer. The switch is refused if the
+account already has another Google identity, or if the identity is taken after the offer was made.
+- A switched account cannot reset its password itself: the self-service reset gives the neutral answer and sends nothing.
+- An admin can send a reset for the account from the admin user card (`POST /api/admin/users/{id}/password-reset`).
+  Completing that reset clears `password_disabled_at` and turns the password back on. This is the way back if the
+  Google account is lost.
 
 **Google-only accounts** have no password. They can set one through the password reset link (sent to the registered
 address). That link is single use, lasts one hour and revokes the account's sessions when used.

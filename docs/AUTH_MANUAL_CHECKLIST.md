@@ -32,6 +32,15 @@ this release; this list checks what changed since.
 - [ ] After a successful reset: the other open sessions of that account stop working.
 - [ ] A second use of the same link shows that it was already used.
 
+## F. Switch to Google-only sign-in
+- [ ] Sign in with Google using the address of an existing password account: the switch question appears, nothing
+      has changed yet (the password still works in a second browser).
+- [ ] Decline: back on the sign-in screen; the password still works; the Google account is not linked.
+- [ ] Confirm: signed in; the password no longer works; another open browser session of the account stops working.
+- [ ] After the switch, "שכחתי סיסמה" for that address sends nothing.
+- [ ] Admin: from the user card, send the reset; the link works once and the password works again afterwards.
+- [ ] A non-admin cannot send that reset.
+
 ## E. Regression of older features
 - [ ] Sign-up with email and password still goes to the pending screen.
 - [ ] Mobile layout (phone width): the login screen fits without horizontal scrolling and the checkbox is easy to tap.

@@ -2,7 +2,7 @@
 
 Identity is the provider's stable `sub`, stored in external_identities. Email is never a permanent identifier and is
 never enough to sign in or link: an existing account is linked only from its own profile, after the person signs in
-with the password (re-authentication). A Google identity without a linked account gets no account: the existing
+with the password (re-authentication), or by an explicit "switch to Google-only" confirmation (offer, see confirm_switch). A Google identity without a linked account gets no account: the existing
 registration and manager approval apply.
 """
 import hashlib
@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.accounts.models import ExternalIdentity, OAuthState, SsoSignup, User
+from app.accounts.models import AuthSession, ExternalIdentity, GoogleSwitchOffer, OAuthState, PasswordReset, SsoSignup, User
 from app.accounts.security import normalize_email
 from app.audit.service import record
 from app.core.config import get_settings
@@ -116,6 +116,7 @@ class Outcome:
     user: User | None  # set for a sign-in or a completed link
     remember: bool = True  # Remember Me choice made before the Google step, applied to the session
     draft_token: str | None = None  # set for a new SSO registration (cookie value, single use)
+    offer_token: str | None = None  # set when an existing password account can switch to Google (cookie value)
 
 
 def complete(db: Session, code: str, state: str, now: datetime) -> Outcome:
@@ -154,8 +155,18 @@ def complete(db: Session, code: str, state: str, now: datetime) -> Outcome:
     if linked is None:
         # Not linked. Nothing is linked by email. An existing account is never registered again and never linked
         # here: its owner links Google from the profile after signing in with the password.
-        if db.scalar(select(User.id).where(User.email == email)) is not None:
-            raise GoogleError("existing_account")
+        existing = db.scalar(select(User).where(User.email == email))
+        if existing is not None:
+            if existing.status == "inactive":
+                raise GoogleError("account_inactive")
+            if existing.status != "active" or existing.password_hash is None:
+                raise GoogleError("existing_account")
+            # An active password account with this address: offer the switch to Google-only sign-in. Nothing is
+            # changed until the person confirms. An account that already has a Google identity cannot get a second one.
+            if db.scalar(select(ExternalIdentity.id).where(ExternalIdentity.user_id == existing.id)) is not None:
+                raise GoogleError("already_linked")
+            token = _issue_switch_offer(db, existing.id, sub, now)
+            return Outcome(purpose="switch_offer", user=None, offer_token=token)
         name = (claims.get("name") or "").strip() or email.split("@")[0]
         token = _issue_draft(db, sub, email, name[:120], now)
         return Outcome(purpose="signup", user=None, draft_token=token)
@@ -182,6 +193,73 @@ def _issue_draft(db: Session, sub: str, email: str, full_name: str, now: datetim
     db.execute(stmt)
     db.commit()
     return token
+
+
+def _issue_switch_offer(db: Session, user_id, sub: str, now: datetime) -> str:
+    token = secrets.token_urlsafe(32)
+    db.add(GoogleSwitchOffer(provider=PROVIDER, subject=sub, user_id=user_id, token_hash=_hash(token), created_at=now,
+                             expires_at=now + timedelta(minutes=get_settings().switch_offer_minutes)))
+    db.commit()
+    return token
+
+
+def open_offer(db: Session, token: str, now: datetime) -> GoogleSwitchOffer | None:
+    """The offer named by the cookie, if it is still open (not used, not expired) and its account can still switch."""
+    offer = db.scalar(select(GoogleSwitchOffer).where(GoogleSwitchOffer.token_hash == _hash(token),
+                                                      GoogleSwitchOffer.used_at.is_(None),
+                                                      GoogleSwitchOffer.expires_at > now))
+    if offer is None:
+        return None
+    user = db.get(User, offer.user_id)
+    if user is None or user.status != "active" or user.password_hash is None:
+        return None
+    return offer
+
+
+def confirm_switch(db: Session, token: str, now: datetime) -> User:
+    """Turns the offered account into a Google-only account, in one transaction. Single use: the offer is marked
+    used by a conditional UPDATE, so two confirmations cannot both succeed. Any failure rolls everything back."""
+    row = db.execute(
+        update(GoogleSwitchOffer)
+        .where(GoogleSwitchOffer.token_hash == _hash(token), GoogleSwitchOffer.used_at.is_(None),
+               GoogleSwitchOffer.expires_at > now)
+        .values(used_at=now)
+        .returning(GoogleSwitchOffer.user_id, GoogleSwitchOffer.provider, GoogleSwitchOffer.subject)
+    ).first()
+    if row is None:
+        db.rollback()
+        raise GoogleError("offer_invalid")
+    user = db.get(User, row.user_id)
+    if user is None or user.status != "active" or user.password_hash is None:
+        db.rollback()
+        raise GoogleError("offer_invalid")
+    if db.scalar(select(ExternalIdentity.id).where(ExternalIdentity.provider == row.provider,
+                                                   ExternalIdentity.subject == row.subject)) is not None:
+        db.rollback()
+        raise GoogleError("identity_in_use")
+    if db.scalar(select(ExternalIdentity.id).where(ExternalIdentity.user_id == user.id)) is not None:
+        db.rollback()
+        raise GoogleError("already_linked")
+    db.add(ExternalIdentity(provider=row.provider, subject=row.subject, user_id=user.id, created_at=now))
+    user.password_hash = None
+    user.password_disabled_at = now
+    # Every session and every outstanding reset link of the account stops working; the person signs in again with Google.
+    db.execute(update(AuthSession).where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))
+               .values(revoked_at=now))
+    db.execute(update(PasswordReset).where(PasswordReset.user_id == user.id, PasswordReset.used_at.is_(None))
+               .values(used_at=now))
+    record(db, actor_id=user.id, action="password_switched_to_google", object_type="user", object_id=user.id, now=now)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise GoogleError("identity_in_use") from None
+    return user
+
+
+def decline_offer(db: Session, token: str) -> None:
+    db.execute(delete(GoogleSwitchOffer).where(GoogleSwitchOffer.token_hash == _hash(token)))
+    db.commit()
 
 
 def purge_expired_drafts(db: Session, now: datetime) -> int:

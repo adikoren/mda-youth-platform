@@ -435,6 +435,7 @@ The worker (`app.notifications.worker`, service `mda-worker`) opens registration
 | 0006 | `volunteer_participation`: participation history from published schedules | yes | no |
 | 0007 to 0012 | schedule proposals, shift exceptions, card notes, proposal versions, confirmed attendance, review workflow | yes | no |
 | 0013 | Remember Me: `sessions.remember`, `sessions.expires_at`, `oauth_states.remember` | yes | no |
+| 0014 | switch to Google-only sign-in: `users.password_disabled_at`, table `google_switch_offers`; downgrade refused while password-less accounts exist (checked before any change) | yes | no |
 
 0003 is never edited again; a database that ran the earlier 0003 is upgraded by 0004, so no database has to be
 recreated. To roll forward, follow section 6, including its warning.
@@ -443,7 +444,7 @@ recreated. To roll forward, follow section 6, including its warning.
 - These notes describe the revisions on `main`.
 - Downgrade of 0013 only drops three columns. Existing sessions fall back to 30 days of inactivity; nothing is
   deleted or revoked.
-- Downgrade of 0004 (and anything below it) is refused while any account has no password. The refusal happens before
+- Downgrade of 0014, 0004 (and anything below them) is refused while any account has no password. The refusal happens before
   anything is changed, and the transaction is rolled back. It is refused on purpose: restoring NOT NULL would mean
   deleting Google-only accounts or inventing passwords.
 - Application rollback to the previous release is compatible with the new schema for password accounts and for
