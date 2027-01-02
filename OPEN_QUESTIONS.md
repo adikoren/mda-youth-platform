@@ -22,7 +22,7 @@ These decisions are unresolved. Do not treat assistant suggestions as user appro
 - Whether mentor cancellation ends journal access and how shared historical authorship is preserved.
 - Whether whole-shift notification recipients include only assigned volunteers or all registered/waiting volunteers. Crew-only targeting is not the confirmed requirement.
 - Manual versus automatic escalation when a new ambulance needs people: manual is a proposal.
-- Youth oversight and day-manager scope, particularly managing guests.
+- Youth oversight and day-manager scope, particularly managing guests. Youth oversight: resolved by D-107 (Admin-equivalent, confirmations (a)–(e) approved 2026-12-31, docs/PERMISSIONS.md §5).
 
 ## Journal and privacy
 
@@ -60,7 +60,7 @@ Resolved means a recorded decision in `docs/DECISIONS.md` (or the product constr
 | Stack: FastAPI + PostgreSQL + React | Resolved (in use) | ARCHITECTURE; implemented |
 | Login by email or full name | Resolved: email identity | D-10 |
 | What an unassigned user sees | Resolved: pending users see only their own profile | D-11 |
-| Who grants privileged roles | Resolved: admin-only approval; day managers approve only their weekday (no roles); temporary Day Managers by Admin or Youth Manager | D-14, D-73; signup approval (2026-10-24, not yet logged in D-log) |
+| Who grants privileged roles | Resolved: Admins approve all; Youth Managers all (D-107); Day Managers their requested weekday (2026-10-17), see docs/PERMISSIONS.md §2a; day managers approve only their weekday (no roles); temporary Day Managers by Admin or Youth Manager | D-14, D-73; signup approval (2026-10-24, not yet logged in D-log) |
 | Registration schedules per day | Resolved: configurable templates, one current row per weekday | D-04 |
 | Capacity model | Resolved: integer capacity, 0–3 | D-48 |
 | Invitation expiry | Resolved: expires at local midnight after the date | D-24 |
@@ -71,7 +71,7 @@ Resolved means a recorded decision in `docs/DECISIONS.md` (or the product constr
 | Reminders for incomplete mentoring | Resolved: completeness defined, reminder timing set | D-37, D-38 |
 | Manager progress correction | Resolved: baseline count, corrections, last-date rule, audit | D-39 |
 | Personal notes author | Resolved: the trainee | D-40 |
-| Phone visibility | Resolved: shown to managers of that day only | D-13 |
+| Phone visibility | Resolved: shown to managers of that day only; Youth Managers included from D-107, approved (d) | D-13 |
 | Notification channel | Resolved: Web Push | D-71 |
 | Sessions and login limits | Resolved | D-07, D-09, D-52 |
 | Offline entry | Resolved for drafts; live-entry rules open | D-41, D-44, D-45 |
@@ -84,7 +84,7 @@ Open, needs your decision (recommended default in brackets):
 4. Same trainee in reinforcement then evening on one date: allow or block? [allow; no blanket limit].
 5. Meaning of ✓, ✗, חסר and ויקס, and which fields trainees may edit. [use the labels as written; trainee edits only description].
 6. Who may correct a written assessment, and for how long. [the mentor who wrote it, for 24 hours; managers any time, audited].
-7. Youth oversight scope, including whether it covers guests. [progress only, no content; guests included in progress].
+7. Youth oversight scope, including whether it covers guests. [Superseded by D-107: Admin-equivalent access to journal content, approved (c); private summaries excluded (exception 1). Previously: progress only, no content; guests included in progress].
 8. Photos, and what happens to history when an account is deleted. [no photos now; deactivate, never delete history].
 9. Invitation: is a manager's invitation a request needing acceptance, or an assignment? [invitation; answering availability confirms it, as recorded in D-24].
 10. Authentication recovery: how a user regains access without a password reset page. [manager-initiated reset; not built yet].
@@ -96,7 +96,7 @@ Decision log for each resolved answer: keep it in `docs/DECISIONS.md`; add a new
 
 ### Answers recorded (2026-10-24, D-81)
 
-1 yes; 2 one hour before arrival, per shift (implementation pending); 3 yes; 4 allow; 5 default labels, ויקס drawn as ✓ and ✗ together; 6 default; 7 progress only; 8 photos later; 9 yes; 10 temporary credential by email (email delivery not built yet); 11 default; 12 still open, see below; 13 yes.
+1 yes; 2 one hour before arrival, per shift (implementation pending); 3 yes; 4 allow; 5 default labels, ויקס drawn as ✓ and ✗ together; 6 default; 7 progress only (superseded by D-107, approved (c)); 8 photos later; 9 yes; 10 temporary credential by email (email delivery not built yet); 11 default; 12 still open, see below; 13 yes.
 
 Item 12 needs: hosting provider and budget; backup frequency; acceptable downtime and data loss; expected number of concurrent users at peak.
 

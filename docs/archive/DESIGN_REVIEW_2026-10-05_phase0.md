@@ -1,3 +1,5 @@
+> Historical archive. For Youth Manager permissions this document is superseded by D-107 (`docs/PERMISSIONS.md`).
+
 # Design review — Phase 0
 
 Status: proposal for review, 2026-10-05. Nothing here is approved until Adi confirms it. Items marked **[assumption]** are reversible demo defaults, recorded so they can be changed later without a rewrite.

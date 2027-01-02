@@ -71,11 +71,16 @@ self.addEventListener("push", (event) => {
   const title = typeof data.title === "string" ? data.title.slice(0, 80) : "מד״א";
   const body = typeof data.body === "string" ? data.body.slice(0, 200) : "";
   const tag = typeof data.tag === "string" ? data.tag.slice(0, 40) : undefined;
-  event.waitUntil(self.registration.showNotification(title, {
-    body, tag, dir: "rtl", lang: "he",
-    icon: "/brand/mda-icon-192.png", badge: "/brand/mda-icon-192.png",
-    data: { url: safeAppPath(data.url) },
-  }));
+  event.waitUntil((async () => {
+    await self.registration.showNotification(title, {
+      body, tag, dir: "rtl", lang: "he",
+      icon: "/brand/mda-icon-192.png", badge: "/brand/mda-icon-192.png",
+      data: { url: safeAppPath(data.url) },
+    });
+    // Open pages re-read the authoritative state from the server. The message carries no data.
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const client of windows) client.postMessage({ type: "mda:refresh" });
+  })());
 });
 
 self.addEventListener("notificationclick", (event) => {
