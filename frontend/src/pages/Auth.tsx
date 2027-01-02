@@ -249,13 +249,37 @@ export function Signup() {
 
 export function Pending() {
   const { me, refresh } = useAuth();
+  const nav = useNavigate();
+  const [checking, setChecking] = useState(false);
+  const [stillPending, setStillPending] = useState(false);
+
+  // Once a manager approves the account, the next check (or any reload) moves the person into the app.
+  useEffect(() => {
+    if (me?.status === "active") nav("/", { replace: true });
+  }, [me?.status, nav]);
+
+  async function recheck() {
+    setChecking(true);
+    try {
+      await refresh();
+      setStillPending(true);
+    } finally {
+      setChecking(false);
+    }
+  }
+
   return (
     <Shell title="ממתין לאישור">
       <div className="card stack">
         <h3>שלום {me?.full_name}</h3>
         <div>הבקשה התקבלה. לאחר שמנהל יאשר את החשבון ויקבע יום ותפקיד, תוכלו להירשם למשמרות.</div>
         <div className="muted">{me?.email}</div>
-        <button className="btn" onClick={() => refresh()}>בדיקה מחדש</button>
+        <button className="btn" onClick={recheck} disabled={checking}>
+          {checking ? "בודק…" : "בדיקה מחדש"}
+        </button>
+        {stillPending && !checking && me?.status !== "active" && (
+          <div className="muted">עדיין ממתין לאישור מנהל.</div>
+        )}
       </div>
     </Shell>
   );
