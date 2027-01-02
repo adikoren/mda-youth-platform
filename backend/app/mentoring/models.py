@@ -98,22 +98,6 @@ class MentoringSummary(Base):
     updated_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
 
 
-class PersonalNote(Base):
-    """Trainee's personal note. Unshared: author + admins only. Shared: also the author's current
-    home-day manager, until unshared."""
-
-    __tablename__ = "personal_notes"
-
-    id: Mapped[uuid.UUID] = uuid_pk()
-    author_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
-    shift_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("shifts.id"))
-    content: Mapped[str] = mapped_column(Text)
-    shared: Mapped[bool] = mapped_column(Boolean, default=False)
-    version: Mapped[int] = mapped_column(Integer, default=1)
-    created_at: Mapped[datetime] = tstz()
-    updated_at: Mapped[datetime] = tstz()
-
-
 class ProgressCorrection(Base):
     """Audited manager/admin correction layered over the derived ride count / last ride date."""
 

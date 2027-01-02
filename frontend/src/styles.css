@@ -308,3 +308,6 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 /* Registration countdown: the clock is LTR text inside the Hebrew RTL sentence. */
 .countdown { color: var(--muted, inherit); font-weight: 600; }
 .countdown-clock { direction: ltr; unicode-bidi: isolate; display: inline-block; font-variant-numeric: tabular-nums; }
+
+.remember { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.remember input { width: 20px; height: 20px; margin: 0; }

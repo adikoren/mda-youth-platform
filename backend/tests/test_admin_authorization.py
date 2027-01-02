@@ -104,12 +104,11 @@ def test_admin_documents_and_corrects_outside_mentor_windows(world, db, clock):
                      {"strengths": "יוזמה", "improvements_none": True, "expected_version": 0}).status_code == 200
     assert admin.post(f"/api/journal/trainees/{trainee}/corrections", {"count_delta": 1, "reason": "תיקון ידני"}).status_code == 201
     assert admin.get(f"/api/journal/trainees/{trainee}/extensions").status_code == 200
-    assert admin.get(f"/api/journal/trainees/{trainee}/notes").status_code == 200
     assert admin.get(f"/api/journal/trainees/{trainee}/progress").status_code == 200
     assert admin.post(f"/api/journal/rides/{rid}/cancel", {"reason": "בדיקת מנהל"}).status_code == 200
     assert admin.post(f"/api/journal/rides/{rid}/restore", {"reason": "בדיקת מנהל"}).status_code == 200
-    # Admin reads access is audited (privacy rule for personal notes and journals).
-    assert db.scalar(select(AuditEvent).where(AuditEvent.action == "admin_notes_read")) is not None
+    # Admin reads access is audited (privacy rule for journals).
+    assert db.scalar(select(AuditEvent).where(AuditEvent.action == "admin_journal_read")) is not None
 
 
 def test_admin_reopens_access_and_sees_every_trainee(world, db):
@@ -204,7 +203,7 @@ def test_admin_still_cannot_double_book_or_break_trainee_rules(world, db):
     r = assign(admin, slot_b, world.uid("thu_trainee"))  # same person, same shift, second ambulance
     assert r.status_code == 409 and r.json()["code"] == "already_in_shift"
     r = assign(admin, re["slots"][0]["slot_key"], world.uid("thu_trainee"))  # trainee: reinforcement + evening
-    assert r.status_code == 409 and r.json()["code"] == "trainee_reinforcement_evening"
+    assert r.status_code == 409 and r.json()["code"] == "double_shift_needs_approval"
 
 
 def test_admin_still_follows_schedule_and_registration_rules(world, db, clock):

@@ -5,12 +5,12 @@
 # the release's migration head is 0002, the same as production.
 #
 # From the Mac, in the project folder (nothing is changed by preflight):
-#   ssh root@188.166.161.195 'MODE=preflight bash -s' < deploy/droplet/deploy-auto-open.sh
-#   ssh root@188.166.161.195 'MODE=deploy    bash -s' < deploy/droplet/deploy-auto-open.sh
+#   ssh root@165.22.16.233 'MODE=preflight bash -s' < deploy/droplet/deploy-auto-open.sh
+#   ssh root@165.22.16.233 'MODE=deploy    bash -s' < deploy/droplet/deploy-auto-open.sh
 # Verified backup only (no other change):
-#   ssh root@188.166.161.195 'MODE=backup bash -s' < deploy/droplet/deploy-auto-open.sh
+#   ssh root@165.22.16.233 'MODE=backup bash -s' < deploy/droplet/deploy-auto-open.sh
 # Rollback (code + worker; the database is not touched):
-#   ssh root@188.166.161.195 'MODE=rollback BACKUP=/var/backups/mda/predeploy-<stamp> bash -s' < deploy/droplet/deploy-auto-open.sh
+#   ssh root@165.22.16.233 'MODE=rollback BACKUP=/var/backups/mda/predeploy-<stamp> bash -s' < deploy/droplet/deploy-auto-open.sh
 #
 # Safety: deploy stops before changing anything if a deployed file differs from the expected base, if the
 # migration is not 0002, if the backup cannot be restored and counted, or if the worker's first run would
@@ -23,7 +23,7 @@ export LC_ALL=C.UTF-8
 MODE="${MODE:-preflight}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP_ROOT=/var/backups/mda
-PUBLIC_URL="https://188-166-161-195.sslip.io"
+PUBLIC_URL="https://youthrishon.com"
 EXPECTED_MIGRATION=0002
 
 say()  { printf '\n== %s\n' "$*"; }

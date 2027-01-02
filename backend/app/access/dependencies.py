@@ -33,8 +33,18 @@ def csrf_protect(request: Request) -> None:
 
 
 def session_is_live(sess: AuthSession, now: datetime) -> bool:
-    idle = timedelta(days=get_settings().session_idle_days)
-    return sess.revoked_at is None and now - sess.last_activity_at < idle
+    s = get_settings()
+    if sess.revoked_at is not None:
+        return False
+    if sess.expires_at is None:
+        # A session created before Remember Me keeps its original policy: 30 days of inactivity, no absolute end.
+        # It is not extended and not invalidated by this change. The new policy applies only to sessions created
+        # by a login made after it (which always store expires_at).
+        return now - sess.last_activity_at < timedelta(days=s.session_idle_days)
+    if now >= sess.expires_at:  # absolute end, set at sign-in
+        return False
+    idle = timedelta(days=s.session_remember_days) if sess.remember else timedelta(hours=s.session_short_hours)
+    return now - sess.last_activity_at < idle
 
 
 def current_session(request: Request, db: Session, now: datetime) -> AuthSession | None:
