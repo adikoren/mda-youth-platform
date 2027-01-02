@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from alembic.script import ScriptDirectory
 
 from conftest import _psql, cli_command
 from mda_backup import backup as backup_mod
@@ -18,6 +19,9 @@ from mda_backup.backup import BackupError, run_backup
 from mda_backup.config import ConfigError
 from mda_backup.storage import CredentialsError, RcloneStorage, StorageError
 from mda_backup import policy
+
+# The backend's current migration head, so a new migration does not break these tests.
+HEAD = ScriptDirectory(str(Path(__file__).resolve().parents[3] / "backend" / "migrations")).get_current_head()
 
 _clock = itertools.count()
 BASE = datetime(2026, 12, 5, 1, 0, tzinfo=timezone.utc)
@@ -61,7 +65,7 @@ def test_backup_uploads_verified_objects_and_manifest_last(env, src_db, keys):
     manifest = json.loads((cfg.local_dir / f"{result.name}.manifest.json").read_text())
     assert manifest["dump"]["object"] == result.dump_key
     assert manifest["toc_table_data"] == manifest["public_tables"] > 0
-    assert manifest["alembic_version"] == "0002"
+    assert manifest["alembic_version"] == HEAD
     assert manifest["code_commit"] == "testcommit"
     out = env.tmp / "check.dump"
     _decrypt(keys["identity"], cfg.local_dir / f"{result.name}.dump.age", out)
@@ -105,7 +109,7 @@ def test_restore_roundtrip_restores_schema_data_and_neutralises_outbound(env, sr
 
     report = restore_mod.restore_backup(cfg, storage, result.manifest_key, keys["identity"], target)
 
-    assert report.alembic_version == "0002"
+    assert report.alembic_version == HEAD
     assert _count(target, "select count(*) from users") == _count(src_db, "select count(*) from users")
     # Queued messages are never sent from a restored copy; they become failed with a clear reason.
     assert _count(target, "select count(*) from notification_outbox where status = 'queued'") == "0"
