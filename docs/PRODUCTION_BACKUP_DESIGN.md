@@ -15,7 +15,7 @@ Branch: `feature/production-backups` in worktree `~/Projects/mda/worktrees/produ
 - **Protection:** private bucket, **explicit EU jurisdiction**, Bucket Lock for 30 days (which overrides lifecycle expiry until it ends), bucket-scoped credentials with no bucket administration and no delete code path.
 - **Integrity and secrecy:** `pg_dump -Fc` → structure check → SHA-256 → **age** encryption before anything leaves the server → upload → read-back check (size and SHA-256) → **manifest last**. Plaintext exists only in tmpfs and is removed before upload; a startup sweep removes leftovers from killed runs. The server holds only the public recipient key.
 - **Recovery:** database, roles (`pg_dumpall --roles-only`), an **encrypted bundle of server configuration and secrets** (separate from the database backup), and an offline key set. Restores go into a new `mda_restore_*` database, never over production.
-- **Removals are not undone by old backups:** an append-only **erasure ledger** outside the database records each removal before it happens. Restoring an older copy replays later removals. Restored copies run with email and push off and queued messages suppressed.
+- **Removals are not undone by old backups:** an append-only **erasure ledger** outside the database records each removal before it happens. Restoring an older copy replays later removals. A restored copy must be run with email, push and the agent off; the operator sets this by hand, and the current settings list does not yet cover the agent. Queued messages are suppressed by the restore.
 - **Missed backups are detected from R2**, not only from failures, by a monitor that runs off the production host. Usage alert at 8 GB (80 % of the free allowance).
 - **Recovery targets:** RPO up to 24 hours (nightly). RTO target about 4 hours. Both are unproven until a drill.
 
@@ -141,7 +141,7 @@ Rotation: backup token every six months and on suspicion; recovery token after e
 ## 5. Encryption, keys, recovery and PostgreSQL
 
 ### 5.1 Strategy
-- Client-side encryption with age before upload. Cloudflare stores only ciphertext. Object names contain timestamps and kinds, never personal data.
+- Client-side encryption with age before upload. Database dumps and the secrets bundle are encrypted. Manifests and erasure ledger entries are uploaded as plain JSON: they contain server file paths, file hashes, and the ids of removed accounts with an operation and reason code. Encrypting them is open. Object names contain timestamps and kinds.
 - The **server holds the public recipient key only** (`/etc/mda-backup/recipients.txt`). The code refuses to run if a private identity is in that folder. The restore path refuses an identity stored under the server's configuration, backup, or local folders.
 - Limitation (tested): the check looks only at the folders it is given. The Phase 3 audit must also search `/etc/mda`, `/opt/mda` and the home directories.
 
@@ -151,7 +151,7 @@ Rotation: backup token every six months and on suspicion; recovery token after e
 - **Recovery needs:** the identity, the recovery token, the age binary, and the bucket. Nothing from the Droplet.
 
 ### 5.3 Rotation
-Generate a second identity; add its public key as a second recipient on the server; run one backup; keep the old identity until every backup encrypted only to it has expired (30 days); remove the old recipient. Tested locally: each manifest records the number of recipients.
+Generate a second identity; add its public key as a second recipient on the server; run one backup; keep the old identity until every backup encrypted only to it has expired (30 days); remove the old recipient. Each manifest records the number of recipients. Rotation with two recipients has no test yet.
 
 ### 5.4 Encrypted recovery bundle (server configuration and secrets)
 - Implemented in `mda_backup/secrets.py`. Explicit file list (default: `/etc/mda/env`, `/etc/mda/vapid_private.pem`, Caddy configuration, the three service units). Backup credentials (`rclone.conf`, `pgpass`) and any file containing a private identity are **refused**.
@@ -186,7 +186,7 @@ This is local only and is not an off-site backup.
 
 | Item | Source | In Git? |
 |---|---|---|
-| Application code | GitHub, a **tagged** release (the tag is recorded in each manifest's `code_commit`) | Yes |
+| Application code | GitHub, a **tagged** release (recorded in a manifest's `code_commit` only if `MDA_BACKUP_CODE_COMMIT` is set; no unit sets it yet) | Yes |
 | Deployment scripts, unit files, Caddy template | Repository (Phase 3 adds `deploy/`) | Yes, without secrets |
 | Database and grants | Nightly `pg_dump` in R2 | No |
 | Roles | `roles/` in R2 | No |
@@ -247,7 +247,7 @@ Rebuild order: access (2FA, identity, recovery token) → new current-LTS Drople
 ### 10.1 Ancestry
 - `feature/production-backups` was created from `chore/merge-main-into-develop` (d21a4fa). `develop` is an ancestor of that branch, but **14 commits are on the base and not on `develop`**: the password-reset and Google sign-in work from `main` (`6ccdddc`, PR #5), the Resend password-reset release (PR #7 and its review fixes), and the `main` merges. These are the authentication release changes.
 - **Consequence:** a pull request from this branch into `develop` today would bring those 14 commits with it. That is unrelated to backups and would bypass the separate authentication release.
-- **Recommendation:** before any pull request, rebase the backup commits onto `develop`: `git rebase --onto develop chore/merge-main-into-develop feature/production-backups`. This replays only the backup commits. If the chore branch has already merged into `develop` by then, the base is already correct.
+- **Superseded (2027-01-02):** `develop` no longer exists; this branch merged `main` and its pull request targets `main`.
 - `main` was not modified. Other branches and worktrees were not modified. No commit has been made yet on this branch.
 
 ### 10.2 Local verification
@@ -275,7 +275,7 @@ Rebuild order: access (2FA, identity, recovery token) → new current-LTS Drople
 1. **Data:** volunteers, mentors and records about youth. Backups copy everything, including deactivated accounts (D-81 item 8). The privacy notice must describe backups and their 30-day life.
 2. **Minors:** storing minors' personal data off-site needs the organisation's approval. CLAUDE.md requires a separately authorised rollout for real data.
 3. **Processor contract:** accept Cloudflare's Data Processing Addendum before any upload.
-4. **Jurisdiction:** EU bucket plus client-side encryption. The provider holds ciphertext only. Cross-border legal access to a US-headquartered provider remains a risk the EU setting does not remove; the organisation decides whether this is acceptable.
+4. **Jurisdiction:** EU bucket plus client-side encryption. The provider holds encrypted dumps and bundles, and plain-text manifests and erasure entries (section 5.1). Cross-border legal access to a US-headquartered provider remains a risk the EU setting does not remove; the organisation decides whether this is acceptable.
 5. **Erasure:** a removed record stays in backups for up to 30 days; restores replay the ledger (section 9). The notice must say so.
 6. **Access:** least-privilege tokens (section 4.3); named people only; identity access limited to the owner and, if decided, a second named person.
 7. **Israeli law:** counsel to confirm whether the security regulations require particular encryption, a documented risk assessment, or breach steps covering backup providers.
@@ -308,7 +308,7 @@ Rebuild order: access (2FA, identity, recovery token) → new current-LTS Drople
 | 11 | Cloudflare billing threshold | Owner |
 | 12 | DNS provider for `youthrishon.com` | Owner to confirm (not verified) |
 | 13 | Privacy approval for minors' data | **Required before production** |
-| 14 | Base branch for the eventual pull request (section 10.1) | Recommendation: rebase onto `develop` |
+| 14 | Base branch for the pull request (section 10.1) | Closed: `main` |
 | 15 | Cleanup of `/opt/mda/app.*` copies on the Droplet, after checking for secrets | Later |
 
 ---
