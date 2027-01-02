@@ -1,8 +1,10 @@
 import uuid
-from datetime import datetime, time
+from datetime import date, datetime, time
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
+    Date,
     Time,
     ForeignKey,
     ForeignKeyConstraint,
@@ -125,3 +127,58 @@ class BoardingEntry(Base):
     shift_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shifts.id"))
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     position: Mapped[int] = mapped_column(SmallInteger)
+
+
+ATTENDANCE_STATUSES = ("attended", "absent")
+
+
+class ShiftAttendance(Base):
+    """Confirmed attendance of one person in one shift (D-97), written only by the date's manager after the shift
+    ends. A published seat is the starting point of the review, never attendance by itself; a shift with no rows
+    and no confirmation is pending. scheduled = the person was on the published schedule (seat, boarding order or
+    operating volunteer) at confirmation; a replacement is an attendee who was not (status attended, optionally
+    replacing a scheduled person). Operational data: deleted with the date's schedule after 60 days (D-64), once
+    the attended dates are folded into the volunteer summary (accounts.VolunteerParticipation)."""
+
+    __tablename__ = "shift_attendance"
+    __table_args__ = (
+        UniqueConstraint("shift_id", "user_id"),
+        CheckConstraint(check_in("status", ATTENDANCE_STATUSES), name="status"),
+        CheckConstraint("scheduled OR status = 'attended'", name="replacement_attended"),
+        CheckConstraint("replaces_user_id IS NULL OR NOT scheduled", name="replaces_only_replacement"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    shift_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shifts.id"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(String(16))
+    scheduled: Mapped[bool] = mapped_column(Boolean)
+    replaces_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    recorded_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    recorded_at: Mapped[datetime] = tstz()  # changes only when this person's status changes
+
+
+SHIFT_PAIRS = ("reinforcement_evening", "morning_evening")
+
+
+class ShiftPairException(Base):
+    """An explicit approval for one volunteer to be in both shifts of a restricted pair on one date (D-91):
+    reinforcement + evening (any day), or morning + evening on Saturday. Given only by the manager of that
+    weekday (the day manager, or the Saturday manager); publishing a schedule is never an approval. Approvals are
+    per volunteer, date and pair; revoking keeps the row (revoked_at) for the audit trail."""
+
+    __tablename__ = "shift_pair_exceptions"
+    __table_args__ = (
+        CheckConstraint(check_in("pair", SHIFT_PAIRS), name="pair"),
+        Index("uq_shift_pair_exception_active", "activity_day_id", "user_id", "pair", unique=True,
+              postgresql_where=text("revoked_at IS NULL")),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    activity_day_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("activity_days.id"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    pair: Mapped[str] = mapped_column(String(32))
+    approved_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime] = tstz()
+    revoked_at: Mapped[datetime | None] = tstz(nullable=True)
+    revoked_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))

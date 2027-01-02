@@ -1,7 +1,7 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, SmallInteger, String, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Index, SmallInteger, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -39,6 +39,9 @@ class AuthSession(Base):
     created_at: Mapped[datetime] = tstz()
     last_activity_at: Mapped[datetime] = tstz()
     revoked_at: Mapped[datetime | None] = tstz(nullable=True)
+    # Remember Me: True = up to 30 days from sign-in; False = a short session (see config). expires_at is the absolute end.
+    remember: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    expires_at: Mapped[datetime | None] = tstz(nullable=True)
 
 
 class VolunteerLevel(Base):
@@ -194,6 +197,7 @@ class OAuthState(Base):
     state_hash: Mapped[str] = mapped_column(String(64), unique=True)
     nonce_hash: Mapped[str] = mapped_column(String(64))
     purpose: Mapped[str] = mapped_column(String(16))  # "login" or "link"
+    remember: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # carried to the session on login
     user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = tstz()
     expires_at: Mapped[datetime] = tstz()
@@ -215,3 +219,25 @@ class GoogleSwitchOffer(Base):
     created_at: Mapped[datetime] = tstz()
     expires_at: Mapped[datetime] = tstz()
     used_at: Mapped[datetime | None] = tstz(nullable=True)
+
+
+class VolunteerParticipation(Base):
+    """Long-term professional statistic of a volunteer (D-97): the last confirmed participation that is no longer
+    backed by retained attendance rows. One row per volunteer, created when the purge folds a confirmed date in or
+    when a manager corrects it. Holds no schedule detail (no shift, crew or ambulance).
+
+    carried_date   = latest attended date folded in from purged attendance, or the corrected value.
+    corrected_*    = the latest manual correction (reason required, audited). Attendance confirmed before it never
+                     moves the value again, so neither a recalculation nor the purge undoes a correction.
+    The effective value is computed in app.scheduling.participation.last_confirmed (the one reader)."""
+
+    __tablename__ = "volunteer_participation"
+    __table_args__ = (CheckConstraint("(corrected_at IS NULL) = (correction_reason IS NULL)",
+                                      name="correction_has_reason"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    carried_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    corrected_at: Mapped[datetime | None] = tstz(nullable=True)
+    corrected_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    correction_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    updated_at: Mapped[datetime] = tstz()

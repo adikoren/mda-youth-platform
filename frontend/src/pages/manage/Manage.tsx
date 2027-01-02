@@ -4,6 +4,7 @@ import { api, ApiError, type DaySummary, type Level, type ShiftKind } from "../.
 import { useAuth } from "../../auth";
 import { DAY_KIND, SHIFT, WEEKDAYS, WINDOW, dayTitle, fmtDateTime, fmtTime } from "../../he";
 import { LevelBadge, Loading, Shell, TimeRange, errorText, useLoad } from "../../ui";
+import { ProposalsPanel } from "./Proposals";
 import { TraineeList } from "../Journal";
 
 // Ordered boarding list entry (סדר עלייה). Being on the list is scheduled participation.
@@ -84,6 +85,7 @@ export function ManageHub() {
 }
 
 function YouthManagementHub() {
+  const { me } = useAuth();
   return (
     <Shell title="ניהול">
       <nav className="youth-grid" aria-label="ימים">
@@ -99,6 +101,7 @@ function YouthManagementHub() {
           <strong>חניכים</strong>
           <span className="muted">התקדמות החניכים לפי יום</span>
         </Link>
+        {me?.is_admin && <AttendanceHubCard wide />}
         {["אבטחות", "אט״ן", "קורס 60"].map((label) => (
           <button key={label} type="button" className="hub-card wide" disabled>
             <strong>{label}</strong>
@@ -159,6 +162,7 @@ function DayManagerHub() {
           <strong>ניהול משמרת</strong>
           <span className="muted">הסידורים של {label}</span>
         </Link>
+        <AttendanceHubCard />
         {!isSaturday && (
           <Link className="hub-card" to={`/manage/trainees/day/${chosen}`}>
             <strong>חניכים</strong>
@@ -167,6 +171,19 @@ function DayManagerHub() {
         )}
       </nav>
     </Shell>
+  );
+}
+
+// Pending attendance confirmations of the dates the user manages (D-97), with the count still waiting.
+function AttendanceHubCard({ wide = false }: { wide?: boolean }) {
+  const pending = useLoad(() => api.get<{ days_left: number | null }[]>("/api/manage/attendance/pending"));
+  const n = pending.data?.length ?? 0;
+  const soon = (pending.data ?? []).filter((p) => p.days_left !== null && p.days_left <= 7).length;
+  return (
+    <Link className={wide ? "hub-card wide" : "hub-card"} to="/manage/attendance">
+      <strong>אישור נוכחות {n > 0 && <span className="badge red">{n}</span>}</strong>
+      <span className="muted">{n === 0 ? "אין משמרות שממתינות לאישור" : soon > 0 ? `${soon} יימחקו בעוד שבוע או פחות` : "משמרות שהסתיימו וממתינות לאישור"}</span>
+    </Link>
   );
 }
 
@@ -406,6 +423,8 @@ export function BoardPage() {
           </section>
         );
       })()}
+
+      <ProposalsPanel dayId={dayId!} onApplied={async () => { await load(); }} />
 
       <section className="card stack">
         <strong>סדר עלייה ({boardingDraft.length})</strong>
@@ -674,7 +693,7 @@ function PersonLine({ p }: { p: Person }) {
       {p.is_late && <span className="badge late">אחרי סגירה</span>}
       {p.assigned_other_shifts.length > 0 && <span className="badge">גם ב{p.assigned_other_shifts.map((k) => SHIFT[k]).join(", ")}</span>}
       {p.attention_id && <span className="badge red">ביטל זמינות — נדרש טיפול</span>}
-      {p.progress && <span className="badge trainee">{p.progress.ride_count} נסיעות · {p.progress.last_ride_date?.split("-").reverse().join(".") ?? "—"}</span>}
+      {p.progress && <span className="badge trainee">מספר מקרים: {p.progress.ride_count} · {p.progress.last_ride_date?.split("-").reverse().join(".") ?? "—"}</span>}
     </>
   );
 }

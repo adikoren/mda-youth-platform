@@ -1,7 +1,7 @@
 """Switch an account from password to Google sign-in: switch offers and the password-disabled marker
 
-Revision ID: 0005
-Revises: 0004
+Revision ID: 0014
+Revises: 0013
 
 Upgrade: adds users.password_disabled_at (set when an account has switched to Google-only sign-in) and the table of
 switch offers. Existing accounts are unchanged: the column starts empty.
@@ -14,8 +14,8 @@ leave the schema half-changed. Roll forward instead; see docs/DEPLOYMENT.md (mig
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0005"
-down_revision = "0004"
+revision = "0014"
+down_revision = "0013"
 branch_labels = None
 depends_on = None
 
