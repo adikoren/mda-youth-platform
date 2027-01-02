@@ -1,5 +1,7 @@
 # Product requirements — MDA youth volunteers
 
+> Update 2026-12-31 (D-106): private summaries (סיכומים אישיים) are removed from the product and their stored data is to be deleted. Rows, scope items and statements about them in this document are superseded.
+
 Baseline: 2026-10-05. This is a planning handoff, not an implemented application.
 
 ## Authority and reading instructions
@@ -18,7 +20,7 @@ The Hebrew specification below is the detailed product source. Explicit user dec
 
 ## English orientation
 
-Build a Hebrew-only, RTL, mobile-first platform for MDA Rishon LeZion. Around 240 volunteers; around 30–40 per weekday including 10–15 trainees. Roles: trainee (חניך), youth volunteer (נוער), mentor (חונך), day manager (אחראי יום), plus a limited youth oversight role whose scope needs confirmation. Roles may overlap.
+Build a Hebrew-only, RTL, mobile-first platform for MDA Rishon LeZion. Around 240 volunteers; around 30–40 per weekday including 10–15 trainees. Roles: trainee (חניך), youth volunteer (נוער), mentor (חונך), day manager (אחראי יום), plus the Youth Manager role, which has the same application permissions as Admin and remains a distinct role (D-107; see docs/PERMISSIONS.md). Roles may overlap.
 
 Core flows: self-registration and manager assignment to a home day; evening availability registration; manual ambulance crew assignment and publication; conditional personal invitations for other days; cumulative trainee ride journal and mentoring; phone notifications. Begin with synthetic users and persistent database records.
 
@@ -60,7 +62,8 @@ Manual ambulance cancellation returns assigned volunteers to waiting. No automat
 - מעבר מחניך לנוער נקבע בידי אחראי, ללא ספי מעבר אוטומטיים; נשמר תאריך מעבר.
 - במעבר יום, האחראי החדש מקבל את היסטוריית החונכות והקודם מאבד גישה.
 - כניסה ראשונית עם שם משתמש וסיסמה; כניסה נוחה יותר במכשיר תתווסף בהמשך.
-- ששת אחראי הימים ואחראי שבת רלוונטיים להיקף הראשון; אחראי נוער בתפקיד בקרה. אחראי מתנדבים מחוץ להיקף הנוכחי.
+- ששת אחראי הימים ואחראי שבת רלוונטיים להיקף הראשון; אחראי נוער: הרשאות זהות לאדמין, למעט סיכומים אישיים פרטיים, תפקיד נפרד לצורכי ארגון (D-107). אחראי מתנדבים מחוץ להיקף הנוכחי.
+- אישור חשבונות מתנדבים (D-107): מנהל מערכת מאשר את כל החשבונות; אחראי נוער מאשר את כל החשבונות בכל יום; אחראי יום מאשר רק מתנדבים שביקשו את יום הניהול שלו; מתנדב רגיל אינו מאשר. ממתין לאישור אינו רואה דבר מלבד הפרופיל שלו. אישור קובע רמה ויום בית בלבד.
 - נהגים אינם משתמשים ושמם אינו מופיע בסידור.
 
 ## 3. תבניות פעילות
@@ -131,7 +134,7 @@ Manual ambulance cancellation returns assigned volunteers to waiting. No automat
 | יומן חונכות אישי | החניך ואחראי היום שלו בגישה קבועה |
 | יומן חניך לחונך | חונכי אותו אמבולנס בחלון זמני: שעה לפני המשמרת עד למחרת ב־10:00, כולל היסטוריה לקריאה |
 | חניך אורח אצל אחראי אחר | מספר נסיעות ותאריך עלייה אחרון בלבד |
-| בקרה של אחראי נוער | מספר נסיעות ותאריך עלייה אחרון, ללא תוכן דפי חונכות |
+| אחראי נוער | כמו אדמין (D-107): כל התאריכים והסידורים, יומן החונכות ותיעוד המשמרות, אושר ב-D-107. סיכום אישי פרטי: לא (D-107, כלל 1) |
 | סיכום אישי פרטי | החניך בלבד; האחראי אינו יודע על עצם כתיבתו |
 | סיכום אישי משותף | החניך ואחראי היום; ניתן לבטל שיתוף |
 
@@ -196,7 +199,7 @@ Manual ambulance cancellation returns assigned volunteers to waiting. No automat
 | בניית סידור | יצירת תקנים, קיבולת, שיבוץ ידני ופרסום |
 | ניהול מתנדבים | שיוך יום ותפקיד, מעבר לנוער וסטטוס |
 | פרופיל | פרטים אישיים ותמונה; חשיפת פרטי קשר דורשת החלטה |
-| בקרה | נתוני פעילות והתקדמות ללא תוכן חונכות לאחראי נוער |
+| אחראי נוער | כמו אדמין (D-107), אושר ב-D-107 |
 | כלי לימוד | כפתור בדיקת/הכרת אמבולנס לחניכים; תוכן בהמשך |
 
 ## 10. מבנה נתונים מוצע
@@ -249,7 +252,7 @@ Manual ambulance cancellation returns assigned volunteers to waiting. No automat
 - תיעוד נסיעה מתעדכן פעם אחת במונה החניך, גם אם שני חונכים עורכים.
 - משמרת ללא נסיעות אינה משנה תאריך עלייה אחרון.
 - סיכום פרטי אינו מופיע לאחראי, גם לא כרמז על עצם קיומו.
-- אחראי נוער רואה נתוני התקדמות בלי תוכן חונכות.
+- אחראי נוער רואה את מה שאדמין רואה (D-107), למעט סיכומים אישיים פרטיים (D-107, אושר).
 - מסכי הרשמה, שיבוץ ותיעוד ניתנים לשימוש בנייד ללא טבלה רחבה.
 
 ## 13. החלטות פתוחות לפני מימוש החלק הרלוונטי
@@ -260,7 +263,7 @@ Manual ambulance cancellation returns assigned volunteers to waiting. No automat
 2. שעות פתיחה מדויקות ומחזורי הרשמה לכל יום ושבת.
 3. מייל ייחודי מול כניסה בשם מלא: טיפול בשמות זהים ושחזור חשבון.
 4. מה משתמש חדש יכול לראות לפני שיוך; מי מאשר תפקידי אחראי וחונך.
-5. סמכויות ניהול מדויקות של אחראי נוער וחשיפת טלפון/מייל/תמונה.
+5. (נסגר ב-D-107) אחראי נוער זהה לאדמין בהרשאות. אושרו ב-D-107: חשיפת טלפון/מייל/תמונה (d) ותוכן יומן (c). סיכומים אישיים פרטיים אינם בהיקף.
 6. אם שינוי רישום אחרי הסגירה משפיע רק על בקשה או גם על שיבוץ שכבר פורסם.
 7. חניך בתגבור: תנאי התאמה והקשר להרשמת הערב.
 8. חלון החונך: שעה לפני הגעת המתנדבים או תחילת פעילות; קריאת עבר מול עריכה ותיקון.

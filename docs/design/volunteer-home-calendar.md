@@ -1,8 +1,8 @@
 # Volunteer home: calendar-first home, "המשמרות שלי" and personal calendar — design specification (revision 3)
 
-Status: **revision 4 — approved holiday rules recorded in §18A. Defect fix committed (`6fdd20a`). Core calendar implementation in progress (§26). Holiday implementation follows §18A and does not block the core calendar.**
+Status: **revision 6 — final decisions, rebase and reconciliation (§32). Rebased onto `origin/develop` `266e8fb`; backend, frontend, typecheck, build and migration checks pass. Implementation not resumed. Not pushed, merged or deployed.**
 Branch: `feature/volunteer-home-calendar`, worktree `/Users/adikoren/Projects/mda/worktrees/volunteer-home-calendar`.
-Base: `e798596` (origin/develop at the time of branching). `origin/develop` has since moved six commits ahead (§6.3). No merge or push has been made.
+Base: `origin/develop` `266e8fb`, rebased in revision 6 (§32.6). Previous base `e798596`. Not pushed; not merged.
 This document is the only design specification for this feature.
 
 Conventions:
@@ -14,6 +14,23 @@ Conventions:
 - **[G] Gap** — a missing or contradictory requirement that needs a product decision (§18.3).
 
 ---
+
+## 0b. Changes in revision 6 — read first
+
+The final decisions, the rebase and the reconciliation are in §32, which is authoritative for this revision. Holiday notices use the approved wording and per-date deduplication keys (§32.5). The holiday guard is removed and operational flexibility applies (§32.2–§32.3). The Youth Manager shortcut is resolved by D-107 (docs/PERMISSIONS.md; §32.4, §32.11). The rebase is done (§32.6). Verification results are in §32.7.
+
+## 0a. Changes in revision 5
+
+Final design review. Details in §31. Summary:
+
+- Holiday mornings stay manager-opened; holiday eves allow youth self-registration (§31.2).
+- The fallback notifies managers. There is no action item, no acknowledgement and no new table (§31.3).
+- Management shortcut `לניהול הסידור`, and managed-weekday dates in the calendar for Day Managers (§31.6).
+- Approved Hebrew copy replaces the earlier wording (§31.5).
+- Measure before ETag; neighbour prefetch not required (§31.7–§31.8).
+- Accessibility gaps and the `HomeCalendar.tsx` split are required before release (§31.9).
+- API fields that the UI does not read are flagged for removal (§31.10).
+- Holiday guard removed. Operational flexibility after registration opens, the shortcut for authorized roles, and the notification-only fallback (§32).
 
 ## 0. Changes in revision 3
 
@@ -360,6 +377,8 @@ No registration or assignment list is rendered under the grid. Selecting a date 
 
 ### 8.4 Calendar cell and date sheet [P]
 
+> Revision 5 (§31.6, §31.9): the sheet adds the management shortcut `לניהול הסידור` when `links.manage` is true; focus is trapped inside the sheet and restored to the opening cell on close.
+
 Cell: day number; lifecycle background (§9.1); personal icon (§9.3). Accessible name includes the date and both labels. Dates with no relevance carry no information and are not interactive.
 
 Date sheet (`role="dialog"`, `aria-modal`, focus trapped, `Esc` closes and returns focus to the cell). Own data only, one section per shift:
@@ -390,6 +409,8 @@ Footer when the last refresh failed: `הנתונים עשויים להיות ל�
 - Route alternative (`/calendar`) rejected for v1 (§24).
 
 ### 8.6 Hebrew copy [D] + [P]
+
+> Revision 5: superseded by §31.5 (approved table). The `טופל` acknowledgement is not part of the design (§31.3).
 
 Approved, used verbatim: `המשמרות שלי`, `שובצת`, `נרשמת`, `ממתין לשיבוץ`, `טרם פורסם סידור`, `לא שובצת`, `ההרשמה פתוחה`, `ההרשמה טרם נפתחה`, `עדכון הרשמה`, `לצפייה בסידור`, `המשמרת מתבצעת`, `בוטל`.
 
@@ -465,6 +486,8 @@ A usable choice means `available = true` and `cancelled_at IS NULL`. A boarding 
 
 ### 10.1 Which dates the calendar shows [V] + [P]
 
+> Revision 5 (§31.6): Day Managers also see every existing date on their managed weekdays (temporary appointments included while valid), with their own rows only. Admin is unchanged. Youth managers: superseded by D-107 (Admin-equivalent).
+
 **Volunteers** — union of:
 
 1. `registerable_days(actor)` (Saturday by weekday for every active volunteer with a level; home weekday; invitations; `access/queries.py:58–78`);
@@ -476,7 +499,7 @@ There is **no separate eligibility rule for holidays, Fridays or special kinds**
 
 **Admin** — every existing activity date (admin listing, `access/queries.py:63`). No crew.
 
-**Day managers and youth managers** — volunteer rules for their personal calendar [A, A2]. Their management screens are linked only when permitted.
+**Day managers** — volunteer rules for their personal calendar [A, A2]. **Youth managers** — Admin-equivalent (D-107): all dates and the management shortcut. Management screens are linked only when permitted.
 
 **Dates that do not exist** are never shown. Nothing is projected from templates.
 
@@ -520,6 +543,8 @@ Comparisons use `now` (`now_dep`). "Today" is `local_today(now)`. A date is past
 Both endpoints are additive, `GET`, read-only, and take no user parameter.
 
 ### 11.1 `GET /api/me/calendar?from&to` [P]
+
+> Revision 5: `links.manage` is computed with the existing `manages_day` (no new wrapper). Fields the UI does not read are flagged for removal before release (§31.10).
 
 Bounded: `from ≤ to`, span at most 62 days, default the current local month. Returns one entry per existing or relevant date in the range.
 
@@ -702,6 +727,8 @@ The frontend maps server fields to tones, icons and labels. It holds no eligibil
 | Polling while visible | every **15 seconds** |
 
 ### 14.3 Polling rules [P]
+
+> Revision 5 (§31.7): ETag is deferred until measured. Neighbour-month prefetch is not required (§31.8). Refresh logic moves into pure, unit-tested functions (§31.15 phase 4).
 
 - Chained `setTimeout`, not `setInterval`.
 - One request in flight. A trigger during a request sets `pending`; one follow-up runs afterwards.
@@ -1021,7 +1048,7 @@ These rules were approved in the final review. They supersede §18.3–§18.8 an
 - Registration timing: the weekday template (D-04), unchanged.
 - Eligibility: existing rules, unchanged.
 
-**Assumption A9 (flagged, not a blocker):** Yom Kippur and other holiday **mornings** keep the existing rule that a manager opens them. The approved text specifies the ambulances but not the morning opening. If the Day Manager needs them open by default, that is a change to one line of the proposal table.
+**Assumption A9 — resolved in revision 5 (§31.2): holiday mornings stay manager-opened.** Former text: Yom Kippur and other holiday **mornings** keep the existing rule that a manager opens them. The approved text specifies the ambulances but not the morning opening. If the Day Manager needs them open by default, that is a change to one line of the proposal table.
 
 ### 18A.5 Proposal is computed, not stored (no migration) [P]
 
@@ -1043,16 +1070,18 @@ No activity-day row is created for a proposal. Only dates whose registration win
 
 ### 18A.7 Fallback when the manager does not respond (approved) [D] + [P]
 
+> Simplification (§31.3): the fallback sends one notification to each responsible manager through the existing outbox, delivered by the existing push and in-app mechanisms. There is no persistent action item, no acknowledgement button or endpoint, no new table and no migration.
+
 - At `registration_opens_at`, auto-open creates the date from `operational_proposal(d)`. **Registration opens on time** regardless of confirmation.
 - The created date is a normal activity date from then on. Later changes follow existing rules: timing changes; shift types may be added; kind may be changed only while the date has no activity (existing `change_kind` rule).
-- Recommended addition (for approval): one notice to the responsible managers when the fallback creates the date (`holiday_config_applied`, dedup per date and manager), saying which configuration was applied and that it can still be changed under the existing rules.
+- Notice: approved wording and per-date deduplication in §32.5. One informational notification to each responsible manager when the fallback creates the date. No action item and no acknowledgement (§31.3).
 
 ### 18A.8 Reminder timing and deduplication (H-1) [P]
 
 - **Timing:** one reminder per proposal, at **`registration_opens_at − 2 days`**, sent at the first worker pass at or after that instant. If the window opens less than two days after the first pass, the reminder is sent at the first pass. Reason: default templates open dates 5 days ahead, so the reminder goes out roughly three days before the holiday. Managers have time to review and the reminder comes well before opening.
 - **Who:** `day_manager_ids(db, weekday, now)` (`notifications/outbox.py:70`), which includes temporary managers and falls back to admins.
-- **Event:** `holiday_config_needed`, Hebrew text: "נדרש לאשר את תצורת היום לפני פתיחת ההרשמה". Added to `EVENT_TEXT_HE`.
-- **Dedup:** `enqueue(..., dedup_prefix=f"holiday_proposal:{date}")` (`outbox.py:38`, `ON CONFLICT DO NOTHING`). One reminder per date and manager, regardless of worker restarts.
+- **Event:** `holiday_config_needed`. Approved text (§32.5): "יום הפעילות בתאריך {date} זוהה כחג או ערב חג. יש לבדוק את מתכונת הפעילות לפני פתיחת ההרשמה." The date is rendered from the payload.
+- **Dedup:** prefix `holiday_proposal:{activity_date}`. `enqueue` appends the recipient (`outbox.py:54`), and `dedup_key` is globally unique. One reminder per date and manager, regardless of worker restarts (§32.5).
 - **Stop condition:** the reminder pass skips a date as soon as a row exists for it.
 - **Implementation point:** a new function beside `enqueue_due_reminders` (`notifications/worker.py:68`), called from the same worker pass.
 
@@ -1071,7 +1100,7 @@ No activity-day row is created for a proposal. Only dates whose registration win
 | Date not in the future | `400` for past dates. |
 | Confirmation | the created row is the confirmation. No separate confirmation state (§18A.10). |
 
-**Existing gap (concrete contradiction with the approved rule "no format change after registration opens"):** `PATCH /api/days/{id}/kind` (`admin/router.py:226`) allows a kind change after the window has opened, as long as the date has no activity (`change_kind`, `days/service.py:230`). Required change: refuse kind changes when `now ≥ registration_opens_at`, with `409 registration_open`. Shift-type additions and timing changes keep their existing rules.
+**Superseded by §32.3 (C1, C2).** The guard proposed here is removed by decision 3, and the earlier "refuse kind changes after opening" fix is withdrawn. The required change is different: `change_kind` must keep registrations, assignments and shifts.
 
 ### 18A.10 Migration assessment [P]
 
@@ -1100,7 +1129,7 @@ A new table would be justified only for storing a manager's *dismissal* of a pro
 ### 18A.12 Phasing and independence from the calendar [P]
 
 - **Core calendar (P2–P8, approved):** no dependency on any of this section. It shows whatever `kind` and shifts exist.
-- **H1 — classification and proposal:** `operational_proposal`, the scope and eve rule, auto-open integration, the morning-on-eve exception, and the kind-change-after-opening guard. Tests in §27.1.
+- **H1 — classification and proposal:** `operational_proposal`, the scope and eve rule, auto-open integration, the morning-on-eve exception. The kind guard is not part of H1 (§32.2–§32.3). Tests in §27.1.
 - **H2 — manual route and reminders:** `POST /api/manage/days`, `GET /api/manage/holiday-proposals`, reminder pass and fallback notice.
 - **H3 — manager card and copy:** Day Manager hub card; Admin copy. After H2.
 
@@ -1193,6 +1222,16 @@ Not implemented. External calendar name when built: **התנדבות מד״א**.
 
 ## 25. Risks
 
+> Revision 5 adds these risks (mitigations in §31):
+> - R27: Day Managers' managed-weekday dates appear in the calendar; their rows must stay their own (§31.6, tests required).
+> - R28: the management shortcut is navigation only; the backend policies must refuse any write or read not allowed (§31.6).
+> - R29: fallback notices to several managers, or after a change of responsibility (§31.3).
+> - R30: resolved by decision 3 (§32.2). No guard; registrations and assignments are preserved (§32.3).
+> - R31: polling load is unmeasured; ETag is decided by measurement (§31.7).
+> - R32: time-dependent lifecycle transitions can be missed by any change-detection shortcut (§31.7).
+> - R33: publication-to-client latency is up to 15 seconds with the page visible and depends on push delivery otherwise (§31.7).
+> - R34: the home component is large and its focus behaviour is untested (§31.9).
+
 | # | Risk | Status and mitigation |
 |---|---|---|
 | R1 | Palette reads as "assigned" | legend text; check icon; green = published |
@@ -1236,6 +1275,8 @@ Nothing beyond the completed items starts before the final plan is reviewed.
 - **P3 — Frontend pure logic (implemented):** `frontend/src/calendarDates.ts`, `frontend/src/calendarState.ts`; `frontend/tests/calendarDates.test.ts`, `frontend/tests/calendarState.test.ts`. `npm test` green.
 - **P4–P7 (implemented):** `frontend/src/pages/home/HomeCalendar.tsx` (switch, month grid, legend, date sheet, list cards), `frontend/src/pages/home/useHomeData.ts` (refresh rules §14), `Volunteer.tsx` home switched by `VITE_HOME_CALENDAR=1`, styles appended to `styles.css`. Not yet implemented: neighbour-month prefetch, the `sw.js` push refresh message (P7 sub-item), ETag. Typecheck and build green.
 
+> Revision 5: the ordering in §31.15 supersedes the phase lists below. Revision 6: §32.8 supersedes §31.15. Completed items keep their status here.
+
 ### Calendar phases (after review)
 
 - **P2 — Backend calendar domain.** New `backend/app/calendar/{__init__,service,router,schemas}.py`; `backend/tests/test_calendar_personal.py`; one `include_router` line in `main.py`; boolean `require_manage_day` wrapper. Done when tests pass on `_test`, no other person's data, admin scope tested, 300-item list test passes.
@@ -1274,6 +1315,8 @@ Critical path: **P2 → P4 → P5 → P7 → P8**. P3 runs alongside P2. The hol
 ---
 
 ## 27. Testing strategy
+
+> Revision 5: the test lists below remain. Their current status and the expanded gates (automated, browser and device) are in §31.14.
 
 ### 27.1 Backend [P]
 
@@ -1324,6 +1367,8 @@ Holiday tests (H1–H2): library scope per G-1; eve per G-2 on every block of th
 
 ## 28. Deployment, rollback and release
 
+> Revision 5: flag behaviour and default view are in §31.13. Release gates are in §31.14.
+
 - Deployment is a separate action after merge and a release decision. Tasks do not deploy.
 - Migrations: **none** for the calendar; **none** for holiday work under §18.6.
 - Feature flag (D-N): `VITE_HOME_CALENDAR=1` enables the calendar-first home. Off means the current home.
@@ -1336,6 +1381,8 @@ Holiday tests (H1–H2): library scope per G-1; eve per G-2 on every block of th
 ---
 
 ## 29. Acceptance criteria
+
+> Revision 5: criterion 22 is amended by §31.3 (fallback notification, no action item). Additional release criteria are in §31.14: management shortcut, accessibility checks, contrast test, measurement thresholds, end-to-end journeys, browser and device checks.
 
 1. The calendar is the default home view for a device with no stored choice; the list is one tap away; the choice persists on the device.
 2. The home page shows no registration or assignment list under the calendar.
@@ -1367,6 +1414,8 @@ Holiday tests (H1–H2): library scope per G-1; eve per G-2 on every block of th
 
 ### 30.1 Decisions requiring your answer
 
+> Revision 5: items resolved in §31.1 are closed. The open items are listed in §31.17. The table below is kept for traceability.
+
 | # | Item | Options | Recommendation |
 |---|---|---|---|
 | **G-1** | **Which library entries are operational holidays** (§18.2). Options: `public` category only (includes Independence Day); public minus Independence Day; Yom Tov only; plus `optional` days (Chol HaMoed, memorial day). | as listed | Yom Tov only (exclude Independence Day and memorial days; Chol HaMoed follows the weekday rule). Confirm. |
@@ -1391,7 +1440,7 @@ Decisions already approved and not reopened: calendar-first default; list conten
 ### 30.3 Assumptions [A]
 
 - A1. Saturday relevance = every active volunteer with a level, as in `registerable_days`.
-- A2. Day managers and youth managers see their personal calendar with volunteer rules; only Admin gets the all-dates scope.
+- A2. Day managers see their personal calendar with volunteer rules plus managed-weekday dates. *Superseded by D-107:* Youth Managers and Admins both get the all-dates scope.
 - A3. One active published schedule per date (`latest_published_version_id`).
 - A4. `Shift.self_selectable` changes only through `set_morning_registration` and shift creation.
 - A5. The PWA shell updates through network-first navigation.
@@ -1409,6 +1458,528 @@ Decisions already approved and not reopened: calendar-first default; list conten
 - The main checkout (`/Users/adikoren/Projects/mda/youth-platform`) was not touched.
 
 ---
+
+## 31. Revision 5 — final decisions, reconciliation and remaining plan
+
+Revision 5 applies the decisions of the final design review. Where it changes an earlier section, that section carries a pointer here. Nothing is removed silently: superseded items are listed in §31.1 with their replacement.
+
+### 31.1 Final decisions
+
+| Topic | Decision | Status |
+|---|---|---|
+| Holiday morning registration | On operational holidays, including Yom Kippur, morning registration stays manager-opened under the existing rules. | Approved |
+| Holiday eves | Youth volunteers may register independently for morning and evening, subject to existing eligibility. Format: two morning, two evening, no reinforcement (Friday format). | Approved |
+| Independence Day | Regular day by default; the manager may override it before registration opens. | Approved |
+| Fallback | If the manager does not confirm or modify the proposal before opening, the default holiday configuration is applied, registration opens on time, and the responsible managers are notified through the existing push and in-app notifications. **No persistent action item, no acknowledgement button, no table, no migration.** | Approved (supersedes the earlier action-item proposal) |
+| Advance reminder | One reminder at `registration_opens_at − 2 days` (§18A.8). | Approved |
+| Manager confirmation | Optional. Confirming means creating the date through the manual route before opening. | Approved |
+| Hebrew copy | Approved table in §31.5. | Approved |
+| Management shortcut | `לניהול הסידור` in the date sheet, shown only when the server reports management permission. | Approved |
+| Measurement before ETag | Measure first, then decide (§31.7). | Approved |
+| Neighbour prefetch | Not required for the initial release (§31.8). | Approved |
+| Accessibility gaps | Focus trap, focus restoration, Home/End, status descriptions, palette test, RTL checks: all required before release (§31.9). | Approved |
+| Rebase | Only after explicit approval to resume implementation (§31.12). | Approved in principle |
+| Feature flag | Kept as the rollout fallback. Off in production until release is approved. Once enabled, calendar is the default for users without a saved preference (§31.13). | Approved |
+| Holiday guard | Superseded by decision 3 (§32.2): no guard. Operational flexibility applies after registration opens. | Approved (§32) |
+| Module boundaries | `app.calendar` is read-only; holiday logic stays in `days`; no `volunteer_participation` dependency; Google Calendar later as `התנדבות מד״א`. | Approved |
+
+### 31.2 Holiday morning and eve rules (resolved)
+
+- Assumption A9 is resolved: on operational holidays, morning registration follows the existing manager-opened rule, Yom Kippur included.
+- Holiday eves are the only exception to D-46/D-86 for morning registration: youth volunteers may register independently, subject to existing eligibility. Eve format: two morning, two evening, no reinforcement.
+- The civil-date eve rule (§18A.2) is kept. Manager review and manual configuration cover exceptions.
+
+### 31.3 Fallback notification (replaces the action-item proposal)
+
+**Simplification (final review).** The fallback notice uses only the existing notification and deduplication infrastructure: `enqueue`, the existing worker, existing push delivery and the in-app notification list. Nothing is added to the data model. Not added: an action item in `נדרשת פעולה`, an acknowledgement button or endpoint, persistent action-item state, a table, or a migration. The reminder (§18A.8) and optional manager confirmation (creating the date before opening) are unchanged.
+
+**Lifecycle of a holiday proposal**
+
+1. **Proposed:** the date does not exist yet. `operational_proposal(d)` (§18A.5) gives the configuration.
+2. **Reminder:** at `registration_opens_at − 2 days`, the reminder pass notifies the responsible managers (§18A.8). Recipients are recomputed on each pass until opening, and the per-user dedup key prevents repeats.
+3. **Confirmed or modified by the manager:** the manager creates the date through `POST /api/manage/days` before opening. The created row is the confirmation. No fallback follows.
+4. **Fallback:** if no row exists at opening, `ensure_open_dates` creates the date from the proposal and registration opens on time. In the same transaction it enqueues `holiday_config_applied` for the responsible managers. The date is then a normal activity date.
+
+**Recipients, dedup and responsibility changes**
+
+- Recipients: `day_manager_ids(db, weekday, now)` (`notifications/outbox.py:70`). This includes permanent and temporary managers valid at that moment, and falls back to admins when nobody manages the day. Evaluated when the notice is enqueued.
+- Multiple managers: every current responsible manager receives the notice. There is no single owner.
+- Responsibility change before opening: a newly appointed manager receives the reminder on the next pass (if still before opening). A removed manager receives nothing new.
+- Dedup: prefix `holiday_config_applied:{activity_date}`. `enqueue` appends the recipient (`outbox.py:54`), and `dedup_key` is globally unique. One notice per date and manager (§32.5).
+- Delivery: the existing worker sends push where a subscription exists and writes the in-app notification. Read state follows the existing notification behaviour.
+- Audit: the auto-creation is recorded (`day_auto_create`, with the proposal reason). Manual creation is recorded (`day_create`).
+
+**Hebrew (approved, §32.5):** `holiday_config_applied`: "ההרשמה ליום הפעילות בתאריך {date} נפתחה בהתאם למתכונת החג המוגדרת במערכת."
+
+**Not included:** no action item in `נדרשת פעולה`, no acknowledgement endpoint, no persistent action-item state, no table, no migration.
+
+### 31.4 Holiday guard: affected operations (superseded by §32.2)
+
+> Superseded. Decision 3 removes the guard. The table below is kept for traceability; §32.2 and §32.3 govern.
+
+| Operation | Route | Affected by the guard? | Reason |
+|---|---|---|---|
+| Change day kind | `PATCH /api/days/{id}/kind` | **Yes:** refused with `409 registration_open` | The format change the review asks to block. |
+| Change timing | `PATCH /api/days/{id}/timing` | No | Existing manager adjustment rule. |
+| Add a shift type | `POST /api/manage/days/{id}/shifts` | **Open decision** | D-67 allows adding a type after publication. It changes the format's shift list. Recommendation: keep allowed, because it is an existing workflow; the kind guard is the format rule. |
+| Open or close a morning | `POST /api/manage/shifts/{id}/registration` | No | D-46 manager action. |
+| Edit ambulance slots and capacity | `PATCH /api/manage/slots/...` | No | Existing scheduling operation. |
+| Assign, unassign, move, order | `/api/manage/...` | No | Manual scheduling must stay available. |
+| Draft editing, publication, republication | scheduling routes | No | Unchanged. |
+| Volunteer registration, cancellation, late requests | registration routes | No | Unchanged. |
+| Manager-added participants | `POST /api/manage/shifts/{id}/participants` | No | Unchanged. |
+| Manual date creation | `POST /api/manage/days` (new) | Refused after opening (`409 registration_open`) | Approved rule for manual configuration. |
+
+### 31.5 Hebrew copy (approved)
+
+| Context | Approved wording | Implementation today | Change needed |
+|---|---|---|---|
+| Archived schedule | פרטי הסידור אינם זמינים | "פורסם (הפרטים לא זמינים)" | Yes |
+| Closed registration, awaiting publication (calendar legend) | ממתין לפרסום | "ממתין לשיבוץ" | Yes |
+| Cancellation confirmation | האם לבטל את השיבוץ למשמרת? | "לבטל את השיבוץ למשמרת?" | Yes |
+| Expired authentication | יש להתחבר מחדש למערכת | "פג תוקף ההתחברות. היכנסו שוב כדי לראות את העדכונים." | Yes |
+| Arrival time | שעת הגעה | "הגעה" | Yes |
+| No registration | לא נרשמת | "לא נרשמת" | No |
+| Boarding assignment | שובצת בסדר העלייה | "שובצת · סדר עלייה" | Yes |
+| Ambulance assignment | שובצת לאמבולנס N | "שובצת · אמבולנס N" | Yes |
+| Stale data warning | לא ניתן לעדכן את הנתונים כרגע. ייתכנו שינויים בשיבוץ. | "הנתונים עשויים להיות לא מעודכנים" | Yes (banner and sheet footer) |
+| Persistent acknowledgement | טופל | Not implemented | Not used (§31.3) |
+| Management shortcut | לניהול הסידור | Not implemented | Add (§31.6) |
+
+**Distinction kept:**
+- `ממתין לפרסום` is the general lifecycle of the schedule (calendar legend and cell).
+- `ממתין לשיבוץ` is the volunteer's personal pending registration (list card and sheet).
+
+**Genuinely new holiday copy (approved in §32.5):**
+
+- Reminder to managers (§18A.8, approved): "יום הפעילות בתאריך {date} זוהה כחג או ערב חג. יש לבדוק את מתכונת הפעילות לפני פתיחת ההרשמה."
+- Fallback notice (§32.5, approved): "ההרשמה ליום הפעילות בתאריך {date} נפתחה בהתאם למתכונת החג המוגדרת במערכת."
+- Manager card title (§18A.6, read-only): "חגים וערבי חג קרובים".
+- API errors: `day_exists` — "כבר הוגדר יום לתאריך זה"; `registration_open` — "ההרשמה ליום זה כבר נפתחה. לא ניתן לשנות את סוג היום".
+
+### 31.6 Management shortcut and manager relevance
+
+**Gap found in the implementation:** Day Managers' dates are not in the calendar unless they are eligible for them. `relevant_days` has no clause for managed weekdays. A weekday manager who is not a home member of that weekday would not see their own dates.
+
+**Revised relevance (approved in principle, now specified):** the calendar adds, for an actor with managed weekdays, every existing date on those weekdays (temporary appointments included while valid). Rows remain the actor's own; the only extra data is lifecycle and publication state. Admin is unchanged (every date).
+
+**Shortcut:**
+
+- `links.manage` is set by the server with `manages_day` (`access/policies.py:58`), which is admin or a managed weekday.
+- The sheet shows `לניהול הסידור` only when `links.manage` is true. It links to `/manage/:dayId`, the existing board route, which is guarded by the existing `require_manage_day` on its API calls.
+- The frontend check is navigation only. The backend is the boundary: every write and read on the board uses the existing policies.
+
+**Permissions:**
+
+| Actor | Dates in calendar | Management shortcut | Schedule link |
+|---|---|---|---|
+| Volunteer | Eligibility, assignments, own registrations | No | When published and permitted |
+| Youth manager | Admin-equivalent (D-107) | Yes, all dates | Yes, as Admin |
+| Day or Saturday manager (permanent or valid temporary) | Volunteer rules plus managed-weekday dates (lifecycle and publication, own rows only) | Yes, for managed weekdays | Yes |
+| Admin | Every existing date (own rows only) | Yes, every date | Yes, every published schedule |
+
+**Tests:** a manager sees managed-weekday dates with `links.manage` true; does not see other weekdays; receives no crew or names; a volunteer never gets `links.manage` true.
+
+### 31.7 Refresh, ETag and performance: measure first
+
+**Approved refresh strategy** (unchanged): 15-second polling while visible, push-triggered refresh, refresh on action, return, focus, reconnect and registration boundaries; no overlapping requests; stale-response protection; backoff; visible stale warning; background requests do not extend sessions.
+
+**Measurement plan (before any ETag):**
+
+- Scenarios: 30, 60, 120 and 240 active users. Each user keeps the home page visible and polls every 15 seconds with jitter. Run 10 minutes per scenario. Mid-run: one publication and one volunteer cancellation.
+- Environment: local PostgreSQL and a single uvicorn worker on the developer machine, using a synthetic dataset of at least 240 volunteers. Production (DigitalOcean App Platform) is different and must be noted in results. The existing `seed-dataset` size is to be confirmed.
+- Load generator: Python `asyncio` with `httpx` (already a dependency). No new dependency.
+- Sessions: real logins with synthetic accounts.
+
+**Metrics:**
+
+- Latency p50, p95, p99 for each endpoint.
+- Response size in bytes.
+- Database statements per request (SQLAlchemy event counter in a measurement run, or `pg_stat_statements`).
+- Server CPU and resident memory (sampled with `ps`).
+- Error rate (non-2xx and timeouts).
+- Overlapping polls per client (must be zero by design).
+- Actual poll interval distribution.
+- **Publication-to-frontend latency:** time from the publication's `published_at` to the first poll response that contains the new revision. Measured with a synthetic client that polls at 15 s. Push latency is measured separately on devices.
+
+**Proposed thresholds (to confirm):** p95 under 300 ms for both endpoints at 240 users; zero errors; CPU under 50% of one core at 240 users; a busy volunteer's month response under 30 KB; publication-to-frontend latency at most 20 seconds with the page visible.
+
+**Decision rule:**
+
+1. If the thresholds are met, no ETag.
+2. If not, first optimise the queries (batching, indexes).
+3. Then ETag over the response body. This saves bandwidth, not database work.
+4. A revision-only check is considered only after 3, and only with a time limit.
+
+**Time-dependent lifecycle (for any change-detection design):** the response changes with time even when no row changes. Transitions include `opens_at`, `closes_at`, local midnight after the date, shift `starts_at` (cancellation and answer rights) and `ends_at` (leaves the upcoming list). A revision-only check must return `valid_until` (the next boundary), and clients must refetch at that instant. A body-hash ETag is correct by construction, because `now` is part of the body. The 15-second poll already catches transitions within 15 seconds; the boundary timer makes them precise.
+
+**No caching infrastructure** is added without a measured reason.
+
+### 31.8 Neighbour prefetch
+
+Not required for the initial release. Each month is fetched when the user navigates to it. Reconsider only if browser testing shows a real usability or performance problem.
+
+### 31.9 Accessibility and implementation quality
+
+**Required before release (gaps from the implementation review):**
+
+- Focus trap in the date sheet, with Tab and Shift+Tab kept inside it.
+- Focus restoration: on close, focus returns to the cell that opened the sheet.
+- Keyboard: arrows move between dates; Home and End go to the start and end of the week; PageUp and PageDown change month; Enter and Space select.
+- Status descriptions: each cell's accessible name includes the lifecycle label and the personal label (already implemented). Add `aria-describedby` to the legend.
+- Palette contrast: a unit test asserts each text colour against its background reaches 4.5:1. The values are in §9.2; the test does not exist yet.
+- Management shortcut (§31.6).
+- Mobile and desktop RTL checks with screenshots (§31.14).
+
+**Size of `HomeCalendar.tsx`:** 290 lines, mixing the view switch, grid and keyboard logic, sheet, list cards and icons.
+
+**Proposed split (only where responsibilities differ):**
+
+- `pages/home/HomeCalendar.tsx`: container (view state, data hook, actions).
+- `pages/home/calendar/CalendarPanel.tsx`: month header, grid, keyboard.
+- `pages/home/calendar/CalendarLegend.tsx`.
+- `pages/home/calendar/DateSheet.tsx`: dialog, focus trap, restoration.
+- `pages/home/list/MyShiftsList.tsx`: list and cards.
+- `pages/home/Icon.tsx`: shared icon.
+
+This is not a copy of an earlier theoretical hierarchy. The split follows the responsibilities that changed.
+
+### 31.10 API contract review
+
+Fields in the calendar and upcoming responses, checked against the frontend code (grep of `frontend/src/pages/home` and `calendarState.ts`):
+
+| Field | Used by the UI | Justification | Action |
+|---|---|---|---|
+| `server_now` | Yes (boundary timer) | Countdowns and boundaries use the server clock. | Keep |
+| `from`, `to` | No | Echo of the requested range; useful for clients and tests. | Keep (cheap) |
+| `scope` | No | Admin's view differs from a volunteer's. The UI could label it. | Keep, or remove before release if unused |
+| `days[].lifecycle`, `personal` | Yes | Core contract. | Keep |
+| `days[].publication.published`, `purged` | Yes | Core contract. | Keep |
+| `days[].publication.revision` | No | Reserved for the optional assignment-updated marker (D-M). | Keep only if D-M is approved; otherwise remove |
+| `days[].weekday`, `weekday_name` | `weekday` yes; `weekday_name` no | The name is a constant the UI already has. | Remove `weekday_name` |
+| `days[].window`, `opens_at`, `closes_at` | Yes | Sheet and boundaries. | Keep |
+| `days[].links.register`, `schedule`, `manage` | Yes | Server-decided navigation (§31.6). | Keep |
+| `shifts[].self_selectable` | No | Server rule already applied to lifecycle. | Remove from payload |
+| `shifts[].can_answer` | No | The UI uses links, not rights. | Remove, or use when the registration action is shown |
+| `shifts[].can_request` | No | Same as above. | Remove |
+| `shifts[].registration.is_late` | No | Not shown. | Remove |
+| `shifts[].registration.arrival_time` | Yes (upcoming card) | Shown as arrival time. | Keep |
+| `shifts[].assignment.ambulance` | Yes | Shown. | Keep |
+| `shifts[].boarding` | Yes (status) | Shown as boarding assignment. | Keep |
+| `shifts[].can_cancel` | Yes | Advisory only: the cancel route applies the rule and refuses after the start. | Keep |
+| Upcoming `weekday_name` | No | As for the calendar. | Remove |
+| Upcoming `arrival_at` | No | Not shown. | Remove |
+| Upcoming `cancellable` | Yes | Advisory (as `can_cancel`). | Keep |
+
+Authorization is unchanged for all fields. The contract changes are before release, so there are no external consumers.
+
+### 31.11 Module boundaries and naming
+
+- `app.calendar` is read-only, has no tables, and writes nothing.
+- Holiday detection and operational configuration are in `days`.
+- The calendar does not depend on `volunteer_participation`.
+- Retention stays at 60 days.
+- Google Calendar synchronisation is a separate future feature. The external calendar is named `התנדבות מד״א`.
+- **Standard-library check:** `import calendar` resolves to the standard library (`/opt/anaconda3/lib/python3.12/calendar.py`) both from the `backend` directory and from `/`. `app.calendar` is a sub-package and does not shadow it. The backend tests import both.
+
+### 31.12 Git and integration (after approval to resume)
+
+1. Fetch `origin/develop` and review the new commits since `e798596`: SSO and authentication changes, migration `0004_sso_draft_lifecycle`, `config.py`, `worker.py`, deployment and auth documentation, and the `Auth.tsx` and `SsoSignup.tsx` changes.
+2. Assess SSO and migration compatibility: confirm the calendar has no migration, and that the auth changes do not change the actor model used by the calendar.
+3. Integrate without changing the scheduling-agent worktree. No unnecessary branches.
+4. **Resolved (§32.6):** rebase approved and done. The merge alternative is withdrawn.
+5. Resolve real conflicts only. Preserve the defect fix (`6fdd20a`) and the calendar commits.
+6. After integration, run the backend suite, frontend tests, typecheck, build, and the calendar and republication tests.
+7. Calendar development and the scheduling agent remain independent. Manual scheduling remains available.
+
+### 31.13 Feature flag and default view
+
+- `VITE_HOME_CALENDAR=1` is a build-time switch. Off means the existing home. Keep it as the rollout fallback.
+- Production stays off until release is explicitly approved.
+- Once enabled, the calendar is the default for devices without a saved preference. The list is the alternative. The choice is stored per device.
+- No duplicated registration or assignment lists under the calendar.
+- Required actions (`נדרשת פעולה`), `NotificationNotice` and the notifications entry remain.
+- Rollback: rebuild without the flag. No data change.
+
+### 31.14 Testing and release requirements
+
+Each gate is labelled **[A]** automated, **[B]** browser (Playwright on the isolated synthetic stack, with screenshots), or **[D]** physical device. **Status** is as of revision 5.
+
+**Backend [A]**
+
+| Area | Status |
+|---|---|
+| Pending and inactive rejection on calendar endpoints | Not tested |
+| Cross-user isolation (no other person's data) | Partly tested (no other user id in payload) |
+| Admin visibility (all dates; own rows only) | Tested |
+| Manager relevance and `links.manage` (§31.6) | Not implemented, not tested |
+| Boarding assignment status | Not tested |
+| Ambulance ordinal | Partly tested (assignment present, value not asserted) |
+| Cancellation and republication (calendar level) | Tested (defect tests and calendar cancellation test) |
+| Retention and purged dates | Tested (one test) |
+| Multiple shifts on one date | Tested |
+| Upcoming list completeness | Tested (range independence, ended, cancelled, started) |
+| Holiday classification and manual overrides (H1–H2) | Not implemented |
+| Fallback notification and deduplication (H3) | Not implemented |
+| Concurrent manual creation and automatic opening (H2) | Not implemented |
+| Kind change after opening keeps registrations, assignments and shifts (§32.2–§32.3) | Not implemented |
+| Notification deduplication (general) | Existing tests only |
+
+**Frontend [A]**
+
+| Area | Status |
+|---|---|
+| Date grid, month arithmetic, time zone independence | Tested |
+| Status-to-tone, icon and label mapping; boundary calculation | Tested |
+| Palette contrast | Not written |
+| Calendar-first rendering, list view, feature flag, persisted preference | Not tested |
+| Date sheet, focus trap, focus restoration, Escape | Not tested |
+| Keyboard navigation (arrows, PageUp/PageDown, Home/End) | Partly implemented (Home/End missing) |
+| Management shortcut visibility | Not implemented |
+| Registration and schedule navigation | Not tested |
+| White cards, shift right, status left | Not tested |
+| Polling, sequence protection, backoff, stale warnings, reconnect | Not tested. Requires extracting the scheduling logic from `useHomeData` into pure functions. |
+| Persistent manager action items | Removed from scope (§31.3) |
+
+**Typecheck and build [A]:** passing.
+
+**End-to-end [B]** (isolated synthetic environment, not production):
+
+- Volunteer registers → date appears in the list (`נרשמת`) and the calendar (clipboard icon).
+- Registration closes → `ממתין לשיבוץ` in the list; cell `ממתין לפרסום`.
+- Manager publishes → `שובצת` with check.
+- Manager republishes with a change → volunteer sees the new ambulance after refresh.
+- Volunteer self-cancels → card leaves the list at once; confirmation text is the approved one.
+- Manager cancels a volunteer → volunteer sees the change on the home page while it stays open (automatic refresh).
+- Registered but not assigned after publication → X icon; no card.
+- Manager shortcut visible only to authorized users; the board opens.
+- Manual scheduling workflow remains fully functional (no agent involved).
+- The calendar works with the scheduling agent absent.
+
+None of these journeys exists yet.
+
+**Browser [B]:** mobile and desktop; RTL alignment; screenshots of home, calendar, list, sheet and manager shortcut; keyboard-only path; screen-reader names checked manually.
+
+**Device [D]:** push-triggered refresh on a supported iPhone (installed PWA) and an Android device; service-worker update after a new build; notification opens the right screen.
+
+**Load [A/measurement]:** §31.7 scenarios and thresholds.
+
+**Release gates:** backend suite, frontend tests, typecheck, build, e2e, browser checks, device checks, load results, and DECISIONS entries for the holiday rules and the eve exception. Feature flag stays off until release approval.
+
+### 31.15 Remaining implementation phases (recommended order, after approval)
+
+> Superseded by §32.8 (order and content). Kept for traceability.
+
+1. **Relevance and shortcut (backend):** managed-weekday clause in `relevant_days`; tests in §31.6.
+2. **API contract cleanup:** remove the unused fields in §31.10 before release; update tests.
+3. **Frontend accessibility and copy:** focus trap and restoration, Home/End, the approved Hebrew copy (§31.5), the `ממתין לפרסום` legend, the management shortcut, and the split of `HomeCalendar.tsx` (§31.9). Unit tests for the new pure parts.
+4. **Refresh logic as testable units:** move the polling, backoff and sequence logic into pure functions with unit tests (§31.14).
+5. **H1 holiday classification and proposal:** `days/holidays.py`, the operational proposal, the scope and eve rule, the morning-on-eve exception, auto-open integration. No table, no migration.
+6. **H2 manual route and kind guard:** `POST /api/manage/days`, the kind guard after opening, concurrency tests (advisory lock and unique constraint).
+7. **H3 reminders and fallback notification:** reminder pass and `holiday_config_applied` notification through the existing outbox; recipients, deduplication; notification tests. No action item, acknowledgement, table or migration.
+8. **H4 manager card (read-only):** "חגים וערבי חג קרובים", no acknowledgement.
+9. **Integration:** fetch, review and merge or rebase with `origin/develop` (decision in §31.17); run all suites.
+10. **Measurement:** §31.7 scenarios; decide ETag only if the rule requires it.
+11. **E2E:** the Playwright journeys in §31.14 on an isolated synthetic environment.
+12. **Browser:** mobile and desktop, RTL, screenshots, keyboard and accessibility pass.
+13. **Device:** push and service-worker checks on iPhone and Android.
+14. **Release gate:** DECISIONS entries, "as built" documentation, flag stays off until release approval.
+
+The calendar phases (1–4, 9–14) do not depend on the holiday phases (5–8). The holiday phases do not depend on the scheduling agent.
+
+### 31.16 Dependency graph
+
+> Superseded by §32.8. The H2 kind-guard node is removed (§32.2).
+
+```mermaid
+flowchart LR
+    R1[1 managed relevance and shortcut] --> R2[2 API cleanup]
+    R2 --> R3[3 accessibility and copy]
+    R3 --> R4[4 testable refresh logic]
+    R4 --> INT[9 integration with develop]
+    R1 --> INT
+    H1[5 holiday classification] --> H2[6 manual route and guard]
+    H2 --> H3[7 reminders and fallback notice]
+    H3 --> H4[8 manager card]
+    H4 --> INT
+    INT --> M[10 measurement]
+    M --> E2E[11 end-to-end]
+    E2E --> B[12 browser]
+    B --> D[13 device]
+    D --> REL[14 release gate]
+```
+
+### 31.17 Blockers and open decisions
+
+> Superseded by §32.11 (resolved and new blockers).
+
+**Genuine blockers:**
+
+1. **Rebase or merge** (§31.12): rebase rewrites the commit hashes that "preserve existing commits" asks to keep. Merge keeps them. Which?
+2. **Fallback notice copy** (§31.3, §31.5): approve the new Hebrew text.
+3. **Shift-type additions after opening** (§31.4): keep them allowed (recommended), or include them in the guard?
+4. **Frontend test dependency:** UI component tests need a test library that the project does not have. Options: add a dev dependency (for example React Testing Library), or cover the UI in Playwright only and keep unit tests for pure logic. Which?
+5. **Youth managers' shortcut:** none in this release (recommended), or a link to the youth day screens?
+
+**Non-blocking items:** removal of the unused fields in §31.10 (recommended before release); the load-test thresholds in §31.7 (to confirm); the production load environment (the measurement uses local synthetic data).
+
+### 31.18 Current Git status
+
+- Branch: `feature/volunteer-home-calendar`, unchanged. Commits, newest first: `24c1030` (design doc revision 4), `e5a8b2f` (calendar-first home behind the flag), `ace2264` (calendar API), `6fdd20a` (defect fix). Base `e798596`.
+- Working tree: clean before this revision update. This revision edits `docs/design/volunteer-home-calendar.md` only.
+- No branches created, nothing merged, pushed, rebased or deployed. The preview configuration is untouched.
+- Local artifacts outside the repository: databases `mda_calendar_test` (tests) and `mda_calendar_view` (synthetic demo data), and a scratch virtual environment. Ignored build output: `frontend/node_modules`, `frontend/dist`.
+
+## 32. Revision 6 — final decisions, rebase and reconciliation
+
+This section is authoritative for revision 6. Where it conflicts with §18A, §31 or earlier revisions, this section wins. Superseded text keeps a pointer here, so nothing is removed silently.
+
+### 32.1 Status
+
+- The rebase onto `origin/develop` is done (§32.6). Backend, frontend, typecheck, build and migration checks pass (§32.7).
+- Implementation is **not** resumed. H1–H3, the kind-change and shift-type changes in §32.3, and the shortcut are not implemented. No preview configuration was changed.
+- Nothing is pushed, merged or deployed. The revision 6 design update is not committed.
+
+### 32.2 Final product decisions
+
+| # | Topic | Decision | Status |
+|---|---|---|---|
+| 1 | Holiday classification | Automatic detection in the `days` domain. Independence Day is regular by default, with a manual override. Chol HaMoed follows the regular weekday format. Yom Kippur and its eve: two morning, two evening, no reinforcement. Holiday eve: Friday format (two morning, two evening, no reinforcement). | Approved |
+| 1 | Registration rules | Youth volunteers may register independently for morning and evening on holiday eves, subject to existing eligibility. On operational holidays, including Yom Kippur, morning stays manager-opened. Friday and Saturday eligibility rules are unchanged. | Approved |
+| 1 | Proposal and manual override | The system proposes the configuration; the responsible manager reviews or modifies it; a manual route covers dates that automatic detection misses. | Approved |
+| 2 | Advance reminder | One reminder to the responsible managers at `registration_opens_at − 2 days`, with the approved text in §32.5. | Approved |
+| 2 | Fallback | If the manager does not respond: the predefined configuration is applied, registration opens on time, and each responsible manager receives one informational notification (§32.5). | Approved |
+| 2 | Not introduced | No persistent action items, no "טופל" button, no acknowledgement endpoints or state, no tables, no migrations. | Approved |
+| 3 | Operational flexibility | After registration opens, authorized managers may change the day kind, add a reinforcement shift even where the default format excludes it, open morning shifts under existing permissions, and use existing shift-management functions. Holiday configurations are defaults, not immutable restrictions. The guard proposed in §18A.9 and §31.4 is removed. | Approved |
+| 3 | Exceptional change after scheduling | Handled manually by the Day Manager through existing screens. No automatic reconciliation, reassignment, rescheduling, conflict workflow or new screens. Registrations and assignments are preserved: a kind change never silently deletes, invalidates or modifies them. | Approved |
+| 4 | Management shortcut | Label `לניהול הסידור` in the calendar date sheet, shown only when the server reports management permission. Navigation only. Approved for Day Managers, Saturday Managers, Youth Managers and Admins. Youth Managers resolved by D-107 (docs/PERMISSIONS.md). | Approved |
+| 5 | Hebrew terminology | Previously reviewed wording stays. The new notification wording in §32.5 is added. | Approved |
+| 6 | Testing | Existing tools only: pytest (backend), `node --test` (frontend unit), Playwright (E2E). No new test dependency. All gates in §31.14 are kept. | Approved |
+| 6 | Refresh and performance | 15-second visible polling stays. ETag and neighbouring-month prefetch only if measurements justify them (§31.7). | Approved |
+| 7 | Rebase | Approved and done (§32.6). | Approved |
+| 8 | Architecture | Unchanged: calendar-first home with a list alternative; persisted view preference; feature flag; read-only `app.calendar`; calendar independent of the scheduling agent; manual scheduling always supported; published schedules authoritative; holiday detection in `days`; existing authorization policies authoritative; no unnecessary migrations; Google Calendar later; retention unchanged. | Approved |
+
+### 32.3 Operational flexibility: contradictions and the simplest compatible change
+
+Decision 3 contradicts three existing rules on `origin/develop` (`266e8fb`). Each contradiction is concrete. The proposed change is the simplest one that keeps the other rules. **Nothing here is implemented.**
+
+**C1 — a kind change is refused once the date has activity, and it deletes shifts.** `change_kind` (`backend/app/days/service.py:230–250`) refuses with `409 day_in_use` when `day_has_activity` is true (registrations, schedules, invitations, manager-added participants or a manual order). Otherwise it deletes every shift row and rebuilds them (`:242–247`). Deleting shifts that have activity would silently remove registrations and assignments, which decision 3 forbids.
+
+- Required change: `change_kind` sets `day.kind`, increments `row_version`, and writes the existing audit record `day_kind_change`. It does not delete or rebuild shifts, does not touch registrations, assignments, invitations or schedule versions, and does not refuse because of activity or registration state.
+- Effect: the kind decides the template for shifts created later and the default shift types of new dates. Existing shifts keep their times and flags. Any adjustment is manual through existing screens.
+
+**C2 — shift types are limited to the day kind.** `add_shift_type` (`backend/app/scheduling/service.py:484–495`) refuses any kind not in `allowed_shift_kinds(day.kind)` with `shift_not_allowed`. `allowed_shift_kinds` excludes reinforcement on Friday, Saturday, holiday and holiday eve (`backend/app/days/service.py:53–56`). Decision 3 requires authorized managers to add reinforcement on any date.
+
+- Required change: for authorized managers the kind check is removed from `add_shift_type`. `shift_exists` (one shift of each kind per date) and the database check `ck_shifts_kind` (`morning`, `reinforcement`, `evening`) remain.
+- Concrete gap: `template_for(day.kind, kind)` (`backend/app/days/service.py:49–50`) uses `next(...)`, which fails when the kind is not in the day's template list. Required: fall back to the ordinary template for that shift kind. Reinforcement keeps its manager-assigned flags (`self_selectable` false).
+- `validate_shift_kinds` stays for default configurations (`create_day`, auto-open, H1).
+
+**Checked, no contradiction — eligibility.** On `develop`, `day.kind` is read only by `shift_templates_for`, `allowed_shift_kinds`, `template_for`, `change_kind` and `default_kind`. Registration eligibility (including Saturday by weekday) does not read the kind, so Friday and Saturday eligibility is unaffected.
+
+**Authorization and integrity.** `require_manage_day` (admin or managed weekday, `backend/app/access/policies.py:63`) stays the only gate. `lock_day` stays in every write. No new route is added for these changes.
+
+### 32.4 Management shortcut: policy and one contradiction
+
+- `links.manage` is computed by the same policy as the board: `manages_day` and `require_manage_day` (`backend/app/access/policies.py:58–63`). It is true for admins and for actors whose managed weekdays include the date's weekday (permanent or valid temporary appointment). Saturday Managers are covered through their Saturday weekday.
+- **Resolved by D-107 (C4):** Youth Managers have the same application permissions as Admins, so they see `לניהול הסידור` on every date, as Admins do. The board policy admits them through the shared full-access check (docs/PERMISSIONS.md, B4–B5).
+- `links.manage` follows the same policy as the board (full access, or a managed weekday).
+- Tests: true for Admins and Youth Managers on every date and for managed weekdays; false for volunteers and for managers outside their weekday.
+
+### 32.5 Holiday notifications (approved wording)
+
+- **Reminder** (`holiday_config_needed`) at `registration_opens_at − 2 days`, sent to `day_manager_ids(db, weekday, now)`. Approved text: "יום הפעילות בתאריך {date} זוהה כחג או ערב חג. יש לבדוק את מתכונת הפעילות לפני פתיחת ההרשמה."
+- **Fallback** (`holiday_config_applied`), created in the same transaction as the date when the predefined configuration is applied at opening. Recipients: `day_manager_ids` at that moment. Approved text: "ההרשמה ליום הפעילות בתאריך {date} נפתחה בהתאם למתכונת החג המוגדרת במערכת."
+- **Recipients (approved 2026-12-31, D-107 (e)):** the responsible Day Managers and, when none, Admins. Youth Managers do not receive these notices.
+- **Deduplication, verified against the code.** `enqueue` builds `dedup_key = f"{dedup_prefix}:{recipient}"` (`backend/app/notifications/outbox.py:54`), and `dedup_key` is globally unique (`uq_notification_outbox_dedup_key`, migration `0001_initial_schema`). The prefix must therefore name the activity date only, and `enqueue` appends the recipient. Prefixes: `holiday_proposal:{activity_date}` and `holiday_config_applied:{activity_date}`, with the ISO local date. The code resolves one station (`get_station`), so the date identifies the activity day. Earlier drafts used `{activity_day_id}:{user_id}`; that duplicated the recipient and is withdrawn.
+- **Rendering.** `EVENT_TEXT_HE` is a static dictionary (`outbox.py:16`), returned unchanged by `backend/app/scheduling/router.py:128`. The approved wording needs `{date}` filled from the payload's `date`, which other events already carry (`backend/app/notifications/worker.py:99`). Required: one small function `event_text(event_type, payload)` used by the in-app list and by the push text. No table, no migration. The date is an activity date, not personal data.
+- Delivery: the existing outbox worker, push where a subscription exists, and the in-app list. Nothing else.
+
+### 32.6 Rebase: what was done
+
+- Recovery reference: `refs/recovery/volunteer-home-calendar-pre-rebase` → `24c1030`, created before the rebase. It is a reference, not a branch.
+- The uncommitted revision 5 design document was stashed before the rebase, restored afterwards, and verified byte-identical to a scratchpad backup.
+- Rebased onto `origin/develop` `266e8fb`. No conflicts.
+- Commits, old → new: `6fdd20a` → `29ffd80` (scheduling defect fix); `ace2264` → `7a63e24` (calendar API); `e5a8b2f` → `03e7d39` (calendar home behind the flag); `24c1030` → `a6fe509` (design revision 4).
+- Incoming develop changes (`e798596..266e8fb`, 8 commits): Google sign-in drafts and migration `0004_sso_draft_lifecycle` (drops `sso_signups.used_at`, adds a unique `(provider, subject)`), the authentication manual checklist, the previous-release compatibility test, the E2E invitation clock fix, and removal of Remember Me from the release documentation. Nineteen files changed; none overlaps with a file this branch changes.
+- Upstream tracking: the branch was created tracking `origin/develop`. Before any push, set the upstream explicitly (`git push -u origin feature/volunteer-home-calendar`) or unset it. Not changed in this revision.
+- No remote feature branch exists. Nothing was pushed.
+
+### 32.7 Verification after the rebase
+
+| Check | Result |
+|---|---|
+| Backend suite (pytest, isolated `mda_calendar_test`, Python 3.12 virtualenv from `backend/requirements.txt`) | 365 passed, 1 skipped (previous-release test) |
+| Previous-release compatibility test (`origin/main` as the previous release, temporary worktree removed afterwards) | 1 passed |
+| Frontend unit tests (`npm test`) | 29 passed |
+| Typecheck (`tsc -b --noEmit`) | passed, no errors |
+| Production build (`tsc -b && vite build`) | passed |
+| Alembic heads | single head `0004` |
+| Alembic check (model and database drift) | no new upgrade operations |
+| Migrations added by this branch | none |
+| Playwright E2E, browser, device | not run |
+
+Warning recorded: Pydantic reports that `register` shadows an attribute in `LinksOut` and `UpcomingLinksOut` (`backend/app/calendar/schemas.py:49, 80`). Fix in phase 2 (§32.8).
+
+### 32.8 Remaining phases (replaces §31.15)
+
+1. Relevance and `links.manage`: managed-weekday clause, board policy, tests (§31.6, §32.4).
+2. API contract cleanup (§32.9), including the Pydantic warning; tests.
+3. Accessibility fixes, approved copy, legend `ממתין לפרסום`, the shortcut in the sheet, and the split of `HomeCalendar.tsx`.
+4. Refresh logic as pure functions with `node --test` (§31.14).
+5. Operational flexibility (§32.3, C1 and C2, template fallback, shift additions). Requires approval before it starts.
+6. H1 holiday classification and proposal, using the approved rules. No table, no migration.
+7. H2 manual route `POST /api/manage/days` before registration opens; advisory lock and unique constraint; race tests with `ensure_open_dates`.
+8. H3 reminder pass, fallback notification and `event_text` renderer; deduplication tests per date and recipient.
+9. H4 read-only manager card.
+10. Integration: all suites re-run on the rebased branch after each phase; the previous-release test included.
+11. Measurement at 30, 60, 120 and 240 users (§31.7).
+12. Playwright end-to-end journeys (§31.14).
+13. Browser, mobile, RTL, keyboard and accessibility checks with screenshots.
+14. Physical-device push and service-worker checks.
+15. Release gate. The feature flag stays off until release is approved.
+
+Phases 1–4 do not depend on 5–9. Phase 5 precedes 6 and 7, because the manual route and the kind rules must agree. The scheduling agent is independent of every phase (§32.10).
+
+### 32.9 API contracts (changed or new)
+
+| Route | Change |
+|---|---|
+| `PATCH /api/days/{id}/kind` | No `409 day_in_use` and no registration-open refusal for authorized managers. Response unchanged. Registrations, assignments and shifts preserved. |
+| `POST /api/manage/days/{id}/shifts` | `shift_not_allowed` removed for authorized managers. `shift_exists` kept. |
+| `POST /api/manage/days` (new, H2) | Creates an exceptional date. Refused with `409 registration_open` once registration has opened. |
+| `GET /api/manage/holiday-proposals` (new, H1) | Read-only (§18A.6). |
+| `GET /api/me/calendar`, `GET /api/me/shifts` | `links.manage` follows the board policy (§32.4). Unused fields removed (§31.10). |
+| Notification `text` | Rendered with `{date}` from the payload (§32.5). |
+
+No new table, no migration, no acknowledgement endpoint.
+
+### 32.10 Scheduling-agent review (read-only)
+
+Reviewed: branch `feature/agent-ai-proposals` at `f735df6`, read with `git grep`. Its worktree (`/Users/adikoren/Projects/mda/youth-platform`) was not modified. The agent code is not on `develop`.
+
+- **Contradiction C5:** `backend/app/agent/fill.py` `relevant_kinds` returns `["morning", "evening"]` on Saturdays, so reinforcement is not treated as a blocker there. Decision 3 lets managers add reinforcement on any date. Simplest compatible solution: `relevant_kinds` always includes `reinforcement`; no other change. To be made in the agent branch by its owner.
+- **Scope limit (not a contradiction):** the agent chooses target shifts by weekday, not by day kind (`target_kinds`). On a holiday weekday it proposes evening only, and a manager-opened morning is not filled by the agent. This matches the approved rule that holiday mornings stay manager-opened. Document it; no change in this release.
+- `backend/app/agent/validate.py` has no day-kind rule. Its shift-kind checks (boarding limited to evening and reinforcement) are unaffected.
+- The calendar does not depend on the agent (§31.1, module boundaries).
+
+### 32.11 Blockers requiring your decision
+
+1. ~~**Youth Managers' shortcut (C4).**~~ Closed by D-107 (docs/PERMISSIONS.md).
+2. **Kind-change semantics (C1, C2).** Confirm that a kind change never deletes or rebuilds shifts, that existing shifts remain when the kind changes, and that the kind affects only shifts created later and new dates.
+3. **Agent reinforcement scope (C5).** Confirm the one-line change in the agent branch, to be made by the agent's owner, or defer it to the agent's own release.
+4. **Upstream tracking.** Confirm whether to set the upstream explicitly before any push, or unset it now.
+5. **Load environment (non-blocking).** Confirm the measurement environment in §31.7.
+
+Resolved since revision 5: rebase or merge (rebase approved and done); reminder and fallback wording (approved in §32.5); shift-type additions after opening (allowed, decision 3); UI test library (none added; Playwright and `node --test`, decision 6).
+
+### 32.12 Requirements preserved and test mapping
+
+Nothing was removed silently.
+
+- Kind-guard tests (§31.4, §27) are replaced by: a kind change after opening keeps registrations, assignments and shifts; reinforcement can be added on Friday, Saturday, holiday and holiday eve; `shift_exists` still refuses duplicates; the template fallback; the audit record.
+- Fallback and reminder tests (§18A.8, §31.3) become: one notice per date and recipient; recipient change; deduplication across worker restarts; rendered date text.
+- Shortcut tests (§31.6) become: shown for admins and managed weekdays; true for Youth Managers on every date (D-107); absent for volunteers and for managers outside their weekday.
+- Every gate in §31.14 remains.
 
 ## Appendix A — File-level impact matrix
 
@@ -1434,6 +2005,23 @@ Decisions already approved and not reopened: calendar-first default; list conten
 | `frontend/src/styles.css` | calendar tokens | P5 | low |
 | `frontend/e2e/personal-calendar.spec.ts` (new) | journeys | P8 | low |
 | `docs/DECISIONS.md` | new entries at merge, next free numbers | P8 | low |
+| `backend/app/calendar/*` (implemented, `ace2264`) | read model, endpoints, schemas | P2 done | low |
+| `backend/tests/test_calendar_personal.py` (implemented) | calendar tests | P2 done | low |
+| `backend/app/calendar/service.py` `relevant_days` | managed-weekday clause (§31.6) | §31 phase 1 | low |
+| `backend/app/calendar/service.py`, `schemas.py` | remove unused fields (§31.10) | §31 phase 2 | low |
+| `frontend/src/pages/home/HomeCalendar.tsx` (implemented) | split into `calendar/`, `list/`, `Icon.tsx` (§31.9) | §31 phase 3 | low |
+| `frontend/src/pages/home/useHomeData.ts` (implemented) | pure scheduling and sequence functions (§31.15 phase 4) | §31 phase 4 | low |
+| `frontend/src/calendarState.ts` (implemented) | copy changes (§31.5), palette contrast test | §31 phase 3 | low |
+| `frontend/public/sw.js` (implemented) | none further; device check | §31 phase 13 | medium |
+| `backend/app/days/holidays.py` (new) | holiday scope, eve rule, operational proposal (§18A) | §31 phase 5 | medium |
+| `backend/app/days/service.py` | `opens_by_default` eve exception; `change_kind` (no deletion, no refusal); `template_for` fallback | §32.8 phases 5–7 | high |
+| `backend/app/scheduling/service.py` | `add_shift_type`: kind check removed for authorized managers (§32.3, C2) | §32.8 phase 5 | medium |
+| `backend/app/days/auto_open.py` | fallback creation from proposal; fallback notice enqueue (§31.3) | §31 phases 5, 7 | medium |
+| `backend/app/days/router.py` (new) | `POST /api/manage/days`; `GET /api/manage/holiday-proposals` | §31 phases 6, 8 | medium |
+| `backend/app/notifications/worker.py` | reminder pass with per-pass recipients (§18A.8, §31.3) | §31 phase 7 | medium |
+| `backend/app/notifications/outbox.py` | new `EVENT_TEXT_HE` entries (copy approval, §31.5) | §31 phase 7 | low |
+| `backend/requirements.txt` | pinned `holidays` | §31 phase 5 | low |
+| `frontend/src/pages/admin/Admin.tsx` | copy at lines 169 and 203 | §31 phase 8 | low |
 | `backend/migrations/*` | **none** | — | — |
 
 ---

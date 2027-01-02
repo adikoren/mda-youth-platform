@@ -101,7 +101,7 @@ A policy engine such as OpenFGA can support relational and time-conditioned acce
 
 ### Signup, approval and sessions
 
-Share an application link. Signup creates a pending account. Pending users access only their own onboarding/profile; no schedules or others' data. Initial admin approves, assigns day/level and activates accounts. Later, youth/day managers approve within their assigned authority. Public signup cannot self-grant privileged roles.
+Share an application link. Signup creates a pending account. Pending users access only their own onboarding/profile; no schedules or others' data. Initial admin approves, assigns day/level and activates accounts. Later, youth/day managers approve within their assigned authority. *Superseded by D-107 for Youth Managers: they approve as Admins do.* Public signup cannot self-grant privileged roles.
 
 Admin is an ongoing full-control role, not bootstrap-only, with a separate administration interface. Bootstrap the first admin through a documented private setup command/environment procedure, never a public admin signup or committed password. This setup mechanism is an implementation proposal.
 
@@ -111,7 +111,7 @@ Email/password authentication; display full name. Persistent HttpOnly Secure coo
 
 - Admin can view, edit and change ALL application data, including unshared personal summaries, roles, dates, drafts, schedules and mentoring. This is an audited override of role scopes/privacy/time windows, not permission to corrupt structural data or bypass the approved scheduling invariants.
 - Admin-only operations/audit may include private summaries. User-facing privacy text must state that unshared notes are accessible to the trainee and admins. Do not claim trainee-only privacy.
-- Youth manager reads published schedules across all days (main focus), registrations and progress summary (count/last ride date). No drafts, journal content or schedule edits. Their authority action is appointing/replacing/removing day managers. Registration approval in the later rollout must respect this explicit delegated onboarding authority.
+- *Superseded by D-107 (Youth Managers have Admin-equivalent permissions, except private summaries; docs/PERMISSIONS.md):* Youth manager reads published schedules across all days (main focus), registrations and progress summary (count/last ride date). No drafts, journal content or schedule edits. Their authority action is appointing/replacing/removing day managers. Registration approval in the later rollout must respect this explicit delegated onboarding authority.
 - Day managers manage their scoped days, change youth/mentor levels within scope and read the mentoring history of their current home-day trainees. Home-day transfer moves this access: previous manager loses it. A guest-day manager receives only progress summary for a guest trainee.
 - Only the trainee's current home-day manager (or admin override) may reopen mentor journal access, even for another day's shift.
 - Private personal summaries remain hidden, including existence in feeds/counts, from non-admin managers until shared with the current home-day manager. Revocation removes subsequent access through sharing.
@@ -123,6 +123,8 @@ Suggested files: context.py (trusted actor data), policies.py (named action/reso
 Role grants compose by relevant context: a manager who is also a mentor gets each legitimate permission. No broad role label grants unrestricted journal access. A resource concealed from the actor may return 404; an action denied on a visible resource returns 403. Logged-in status and data access are separate.
 
 ### Schedule/journal/history visibility
+
+> The Youth manager column is superseded by D-107: Youth Managers have the Admin column, except private summaries (rule 1). See docs/PERMISSIONS.md.
 
 | Resource | Volunteer / trainee | Mentor | Day manager | Youth manager | Admin |
 |---|---|---|---|---|---|
@@ -264,7 +266,7 @@ PWA setup and real Web Push trial on iPhone/Android before provider selection. E
 ### Meaningful checks
 
 - PostgreSQL persistence across restart; migrations and synthetic seed repeatability.
-- Pending users cannot view others' data; no self-elevation. Admin all-data access, including notes, audited. Youth manager sees published schedules/registrations, no drafts/journal/edits; can manage day-manager authority.
+- Pending users cannot view others' data; no self-elevation. Admin all-data access, including notes, audited. Youth manager sees published schedules/registrations, no drafts/journal/edits; can manage day-manager authority. *Youth-manager part superseded by D-107; private summaries stay excluded (rule 1).*
 - Session persists after app closure; meaningful inactivity expiry after 30 days, logout/revocation; updated roles applied without re-login.
 - Seven opening/closing/target templates, Wednesday Friday 14:00 exception, local DST boundaries. Target does not publish.
 - Before-open signup blocked; late first signup/edit saved and notification queued. Saturday multiple selections and universal published viewing.
